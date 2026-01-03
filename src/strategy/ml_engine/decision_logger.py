@@ -550,16 +550,6 @@ class AsyncDecisionLogger:
         )
 
 
-# Singleton instance для in-memory логгера
-_decision_logger: DecisionLogger | None = None
-
-
-def get_decision_logger() -> DecisionLogger:
-    """Получить singleton in-memory логгера."""
-    global _decision_logger
-    if _decision_logger is None:
-        _decision_logger = DecisionLogger()
-    return _decision_logger
 
 
 def create_decision_log_entry(

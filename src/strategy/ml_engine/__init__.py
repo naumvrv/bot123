@@ -24,7 +24,6 @@ from src.strategy.ml_engine.balancing import (
 from src.strategy.ml_engine.confidence_adjuster import (
     ConfidenceAdjuster,
     ConfidenceAdjustmentFactors,
-    get_confidence_adjuster,
 )
 from src.strategy.ml_engine.decision_logger import (
     AsyncDecisionLogger,
@@ -33,7 +32,6 @@ from src.strategy.ml_engine.decision_logger import (
     DecisionRecord,
     ErrorAnalysis,
     create_decision_log_entry,
-    get_decision_logger,
 )
 from src.strategy.ml_engine.deep_models import (
     LSTMClassifier,
@@ -65,7 +63,6 @@ from src.strategy.ml_engine.model import (
 from src.strategy.ml_engine.threshold_manager import (
     AdaptiveThresholdManager,
     ThresholdConfig,
-    get_threshold_manager,
 )
 
 __all__ = [
@@ -101,11 +98,9 @@ __all__ = [
     # Adaptive threshold
     "AdaptiveThresholdManager",
     "ThresholdConfig",
-    "get_threshold_manager",
     # Confidence adjuster
     "ConfidenceAdjuster",
     "ConfidenceAdjustmentFactors",
-    "get_confidence_adjuster",
     # Decision logger
     "DecisionLogger",
     "DecisionLogEntry",
@@ -113,7 +108,6 @@ __all__ = [
     "ErrorAnalysis",
     "AsyncDecisionLogger",
     "create_decision_log_entry",
-    "get_decision_logger",
     # Hybrid model
     "HybridMLModel",
     "HybridDecision",

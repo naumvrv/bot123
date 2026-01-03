@@ -348,15 +348,5 @@ class AdaptiveThresholdManager:
         return cls(config=config)
 
 
-# Singleton instance
-_threshold_manager: AdaptiveThresholdManager | None = None
-
-
-def get_threshold_manager() -> AdaptiveThresholdManager:
-    """Получить singleton менеджера порогов."""
-    global _threshold_manager
-    if _threshold_manager is None:
-        _threshold_manager = AdaptiveThresholdManager()
-    return _threshold_manager
 
 

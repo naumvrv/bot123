@@ -12,7 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import joblib
 import numpy as np
@@ -21,6 +21,13 @@ from sklearn.utils.class_weight import compute_class_weight
 
 from src.backtesting.metrics import ClassificationMetrics, calculate_metrics
 from src.config import SignalDirection, get_logger, get_settings
+from src.common.types import JsonObject
+
+if TYPE_CHECKING:
+    from typing import Any as ExternalEstimator  # sklearn/lightgbm estimators
+    from src.strategy.ml_engine.threshold_manager import AdaptiveThresholdManager
+    from src.strategy.ml_engine.confidence_adjuster import ConfidenceAdjuster
+    from src.strategy.ml_engine.decision_logger import DecisionLogger
 
 logger = get_logger(__name__)
 
@@ -67,7 +74,7 @@ class MLDecision:
             return self.decision_score > 0
         return True
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> JsonObject:
         """Преобразовать в словарь."""
         return {
             "direction": self.direction.value,
@@ -90,7 +97,7 @@ class TrainResult:
     model_version: str
     model_type: str
     metrics: ClassificationMetrics
-    train_params: dict[str, Any]
+    train_params: JsonObject  # kwargs from external libraries
     train_start: datetime
     train_end: datetime
     artifact_path: str
@@ -136,48 +143,51 @@ class MLModel:
         model_type: Literal["lightgbm", "random_forest"] = "lightgbm",
         version: str | None = None,
         config: ModelConfig | None = None,
+        threshold_manager: "AdaptiveThresholdManager | None" = None,
+        confidence_adjuster: "ConfidenceAdjuster | None" = None,
+        decision_logger: "DecisionLogger | None" = None,
     ) -> None:
+        """
+        Args:
+            model_type: тип модели ("lightgbm" или "random_forest")
+            version: версия модели
+            config: конфигурация модели
+            threshold_manager: менеджер порогов (опционально)
+            confidence_adjuster: корректор confidence (опционально)
+            decision_logger: логгер решений (опционально)
+        """
         self.model_type = model_type
         self.version = version or f"v{datetime.now(UTC).strftime('%Y%m%d_%H%M%S')}"
         self.config = config or ModelConfig()
-        self._model: Any = None
+        self._model: Any = None  # Any: external estimator (sklearn/lightgbm)
         self._is_fitted = False
         self._class_weights: dict[int, float] | None = None
 
         settings = get_settings()
         self._confidence_threshold = settings.default_confidence_threshold
 
-        # Lazy-loaded components
-        self._threshold_manager = None
-        self._confidence_adjuster = None
-        self._decision_logger = None
+        # Components (передаются явно или None)
+        self._threshold_manager = threshold_manager
+        self._confidence_adjuster = confidence_adjuster
+        self._decision_logger = decision_logger
 
     @property
     def is_fitted(self) -> bool:
         return self._is_fitted
 
     @property
-    def threshold_manager(self):
-        """Lazy-load threshold manager."""
-        if self._threshold_manager is None:
-            from src.strategy.ml_engine.threshold_manager import get_threshold_manager
-            self._threshold_manager = get_threshold_manager()
+    def threshold_manager(self) -> "AdaptiveThresholdManager | None":
+        """Get threshold manager (может быть None если не передан)."""
         return self._threshold_manager
 
     @property
-    def confidence_adjuster(self):
-        """Lazy-load confidence adjuster."""
-        if self._confidence_adjuster is None:
-            from src.strategy.ml_engine.confidence_adjuster import get_confidence_adjuster
-            self._confidence_adjuster = get_confidence_adjuster()
+    def confidence_adjuster(self) -> "ConfidenceAdjuster | None":
+        """Get confidence adjuster (может быть None если не передан)."""
         return self._confidence_adjuster
 
     @property
-    def decision_logger(self):
-        """Lazy-load decision logger."""
-        if self._decision_logger is None:
-            from src.strategy.ml_engine.decision_logger import get_decision_logger
-            self._decision_logger = get_decision_logger()
+    def decision_logger(self) -> "DecisionLogger | None":
+        """Get decision logger (может быть None если не передан)."""
         return self._decision_logger
 
     def train(
@@ -186,7 +196,7 @@ class MLModel:
         y_train: np.ndarray,
         X_val: np.ndarray | None = None,
         y_val: np.ndarray | None = None,
-        **kwargs: Any,
+        **kwargs: Any,  # Any: kwargs for external libraries (sklearn/lightgbm)
     ) -> ClassificationMetrics:
         """
         Обучить модель.
@@ -231,7 +241,7 @@ class MLModel:
         y_train: np.ndarray,
         X_val: np.ndarray | None = None,
         y_val: np.ndarray | None = None,
-        **kwargs: Any,
+        **kwargs: Any,  # Any: kwargs for lightgbm params
     ) -> ClassificationMetrics:
         """Обучить LightGBM с regularization и class weights."""
 
@@ -307,7 +317,7 @@ class MLModel:
         y_train: np.ndarray,
         X_val: np.ndarray | None = None,
         y_val: np.ndarray | None = None,
-        **kwargs: Any,
+        **kwargs: Any,  # Any: kwargs for RandomForest params
     ) -> ClassificationMetrics:
         """Обучить RandomForest."""
 
@@ -430,10 +440,10 @@ class MLModel:
         expected_move = None
         final_direction = raw_direction
 
-        # Применяем адаптивную логику если контекст предоставлен
+        # Применяем адаптивную логику если контекст предоставлен и зависимости доступны
         if use_adaptive and all(v is not None for v in [
             symbol, timeframe, regime_trend, regime_volatility, symbol_group
-        ]):
+        ]) and self.threshold_manager is not None and self.confidence_adjuster is not None:
             try:
                 # Адаптивный threshold
                 threshold_used = self.threshold_manager.get_threshold_for_context(
@@ -466,24 +476,25 @@ class MLModel:
                 expected_move = expected["expected_move"]
                 risk_level = expected["risk_level"]
 
-                # Логируем решение
-                self.decision_logger.log_decision(
-                    symbol=symbol,
-                    timeframe=timeframe,
-                    regime_trend=regime_trend,
-                    regime_volatility=regime_volatility,
-                    symbol_group=symbol_group,
-                    predicted_direction=raw_direction,
-                    confidence=raw_confidence,
-                    adjusted_confidence=adjusted_confidence,
-                    threshold_used=threshold_used,
-                    probabilities={
-                        "HOLD": float(proba[0]),
-                        "BUY": float(proba[1]),
-                        "SELL": float(proba[2]),
-                    },
-                    model_version=self.version,
-                )
+                # Логируем решение (если logger доступен)
+                if self.decision_logger is not None:
+                    self.decision_logger.log_decision(
+                        symbol=symbol,
+                        timeframe=timeframe,
+                        regime_trend=regime_trend,
+                        regime_volatility=regime_volatility,
+                        symbol_group=symbol_group,
+                        predicted_direction=raw_direction,
+                        confidence=raw_confidence,
+                        adjusted_confidence=adjusted_confidence,
+                        threshold_used=threshold_used,
+                        probabilities={
+                            "HOLD": float(proba[0]),
+                            "BUY": float(proba[1]),
+                            "SELL": float(proba[2]),
+                        },
+                        model_version=self.version,
+                    )
 
             except Exception as e:
                 logger.warning(f"Failed to apply adaptive logic: {e}")
@@ -564,12 +575,21 @@ class MLModel:
         return str(full_path)
 
     @classmethod
-    def load(cls, path: str | Path) -> MLModel:
+    def load(
+        cls,
+        path: str | Path,
+        threshold_manager: "AdaptiveThresholdManager | None" = None,
+        confidence_adjuster: "ConfidenceAdjuster | None" = None,
+        decision_logger: "DecisionLogger | None" = None,
+    ) -> MLModel:
         """
         Загрузить модель.
 
         Args:
             path: путь к файлу модели
+            threshold_manager: менеджер порогов (опционально)
+            confidence_adjuster: корректор confidence (опционально)
+            decision_logger: логгер решений (опционально)
 
         Returns:
             MLModel
@@ -582,6 +602,9 @@ class MLModel:
             model_type=data["model_type"],
             version=data["version"],
             config=config,
+            threshold_manager=threshold_manager,
+            confidence_adjuster=confidence_adjuster,
+            decision_logger=decision_logger,
         )
         model._model = data["model"]
         model._is_fitted = True
@@ -597,7 +620,7 @@ def train_model(
     model_type: Literal["lightgbm", "random_forest"] = "lightgbm",
     save_path: str | None = None,
     config: ModelConfig | None = None,
-    **kwargs: Any,
+    **kwargs: Any,  # Any: kwargs for model training params
 ) -> tuple[MLModel, TrainResult]:
     """
     Обучить модель с time-based split.
@@ -652,6 +675,46 @@ def train_model(
     return model, result
 
 
-def load_model(path: str | Path) -> MLModel:
-    """Загрузить модель из файла."""
-    return MLModel.load(path)
+def load_model(
+    path: str | Path,
+    threshold_manager: "AdaptiveThresholdManager | None" = None,
+    confidence_adjuster: "ConfidenceAdjuster | None" = None,
+    decision_logger: "DecisionLogger | None" = None,
+) -> MLModel:
+    """
+    Загрузить модель из файла.
+    
+    Args:
+        path: путь к файлу модели
+        threshold_manager: менеджер порогов (опционально)
+        confidence_adjuster: корректор confidence (опционально)
+        decision_logger: логгер решений (опционально)
+    
+    Returns:
+        MLModel
+    """
+    return MLModel.load(
+        path,
+        threshold_manager=threshold_manager,
+        confidence_adjuster=confidence_adjuster,
+        decision_logger=decision_logger,
+    )
+
+
+async def load_model_async(path: str | Path) -> MLModel:
+    """
+    Асинхронно загрузить модель из файла.
+    
+    Запускает блокирующую операцию в executor, 
+    чтобы не блокировать event loop.
+    
+    Args:
+        path: путь к файлу модели
+        
+    Returns:
+        Загруженная MLModel
+    """
+    import asyncio
+    
+    loop = asyncio.get_event_loop()
+    return await loop.run_in_executor(None, load_model, path)

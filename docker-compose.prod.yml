@@ -51,16 +51,19 @@ services:
       redis:
         condition: service_healthy
     environment:
+      APP_ENV: prod
       TELEGRAM_TOKEN: ${TELEGRAM_TOKEN}
       DATABASE_URL: postgresql://postgres:${DB_PASSWORD:-changeme}@postgres:5432/crypto_bot
       REDIS_URL: redis://redis:6379
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       MODEL_PATH: /app/models
+      ML_MODEL_PATH: /app/models
     volumes:
       - ./models:/app/models
       - ./logs:/app/logs
     ports:
       - "8000:8000"  # Prometheus metrics
+      - "8080:8080"  # Health checks
     restart: always
     # Раскомментируйте для GPU поддержки
     # deploy:

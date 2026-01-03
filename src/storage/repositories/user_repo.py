@@ -6,6 +6,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -14,7 +15,12 @@ from src.storage.models import User, UserSettings, UserSubscription
 
 
 class UserRepository:
-    """Репозиторий для User, UserSettings, UserSubscription."""
+    """
+    Репозиторий для User, UserSettings, UserSubscription.
+    
+    Предоставляет type-safe методы для работы с пользователями и их настройками.
+    Все операции асинхронные и используют SQLAlchemy AsyncSession.
+    """
 
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
@@ -40,6 +46,8 @@ class UserRepository:
     ) -> tuple[User, bool]:
         """
         Получить или создать пользователя.
+        
+        Идемпотентная операция: обрабатывает race conditions через IntegrityError.
 
         Returns:
             (user, created): кортеж с пользователем и флагом создания
@@ -58,8 +66,16 @@ class UserRepository:
         user.settings = UserSettings()
 
         self.session.add(user)
-        await self.session.flush()
-        return user, True
+        try:
+            await self.session.flush()
+            return user, True
+        except IntegrityError:
+            # Race condition: другой процесс создал пользователя
+            await self.session.rollback()
+            user = await self.get_by_tg_id(tg_user_id)
+            if user:
+                return user, False
+            raise  # Неизвестная ошибка
 
     async def get_all_active(self) -> Sequence[User]:
         """Получить всех активных пользователей."""

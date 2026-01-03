@@ -1,11 +1,10 @@
 """
-Анализ кросс-рыночных корреляций.
+Cross-market correlations module.
 
-Отслеживает корреляции между:
-- Криптовалютами (BTC dominance)
-- Фондовым рынком (SPY, QQQ)
-- Валютным рынком (DXY)
-- Commodities (Gold)
+DEPRECATED: This module provides backwards compatibility.
+New code should use:
+- src.analysis.cross_market.calculator for pure calculations
+- src.data.services.cross_market_service for IO + calculations
 """
 from __future__ import annotations
 
@@ -15,38 +14,47 @@ from datetime import datetime
 import numpy as np
 import pandas as pd
 
+from src.analysis.contracts import CrossMarketSnapshot
+from src.analysis.cross_market.calculator import (
+    CrossMarketCalculator,
+    candles_to_returns,
+    candles_to_volumes,
+)
 from src.config import Exchange, MarketType, get_logger
-from src.data.collectors import get_collector
 
 logger = get_logger(__name__)
 
 
 @dataclass
 class CrossMarketFeatures:
-    """Кросс-рыночные фичи."""
-
-    # Корреляции с BTC
-    correlation_btc_24h: float  # корреляция за 24ч
-    correlation_btc_7d: float  # корреляция за 7 дней
-
+    """
+    Cross-market features (legacy class).
+    
+    DEPRECATED: Use CrossMarketSnapshot from src.analysis.contracts for new code.
+    """
+    
+    # Correlations with BTC
+    correlation_btc_24h: float  # 24h correlation
+    correlation_btc_7d: float  # 7 day correlation
+    
     # BTC dominance
     btc_dominance: float  # 0-1
-    btc_dominance_change: float  # изменение за период
-
-    # Корреляция с традиционными рынками (упрощённо)
+    btc_dominance_change: float  # change over period
+    
+    # Traditional market correlation (simplified)
     market_risk_on: float  # -1 (risk off) to 1 (risk on)
-
+    
     # Relative strength
-    relative_strength_btc: float  # сила относительно BTC
-    relative_strength_eth: float  # сила относительно ETH
-
+    relative_strength_btc: float  # strength vs BTC
+    relative_strength_eth: float  # strength vs ETH
+    
     # Market regime indicators
     crypto_market_trend: float  # -1 to 1
-
+    
     timestamp: datetime = field(default_factory=datetime.utcnow)
-
+    
     def to_dict(self) -> dict[str, float]:
-        """Преобразовать в словарь."""
+        """Convert to dictionary."""
         return {
             "cm_corr_btc_24h": self.correlation_btc_24h,
             "cm_corr_btc_7d": self.correlation_btc_7d,
@@ -57,9 +65,9 @@ class CrossMarketFeatures:
             "cm_rs_eth": self.relative_strength_eth,
             "cm_trend": self.crypto_market_trend,
         }
-
+    
     def to_array(self) -> np.ndarray:
-        """Преобразовать в numpy array."""
+        """Convert to numpy array."""
         return np.array([
             self.correlation_btc_24h,
             self.correlation_btc_7d,
@@ -70,18 +78,43 @@ class CrossMarketFeatures:
             self.relative_strength_eth,
             self.crypto_market_trend,
         ])
+    
+    def to_snapshot(self) -> CrossMarketSnapshot:
+        """Convert to new CrossMarketSnapshot."""
+        return CrossMarketSnapshot(
+            correlation_btc_24h=self.correlation_btc_24h,
+            correlation_btc_7d=self.correlation_btc_7d,
+            btc_dominance=self.btc_dominance,
+            btc_dominance_change=self.btc_dominance_change,
+            market_risk_on=self.market_risk_on,
+            relative_strength_btc=self.relative_strength_btc,
+            relative_strength_eth=self.relative_strength_eth,
+            crypto_market_trend=self.crypto_market_trend,
+        )
+    
+    @classmethod
+    def from_snapshot(cls, snapshot: CrossMarketSnapshot) -> "CrossMarketFeatures":
+        """Create from new CrossMarketSnapshot."""
+        return cls(
+            correlation_btc_24h=snapshot.correlation_btc_24h,
+            correlation_btc_7d=snapshot.correlation_btc_7d,
+            btc_dominance=snapshot.btc_dominance,
+            btc_dominance_change=snapshot.btc_dominance_change,
+            market_risk_on=snapshot.market_risk_on,
+            relative_strength_btc=snapshot.relative_strength_btc,
+            relative_strength_eth=snapshot.relative_strength_eth,
+            crypto_market_trend=snapshot.crypto_market_trend,
+        )
 
 
 class CrossMarketAnalyzer:
     """
-    Анализатор кросс-рыночных корреляций.
+    Cross-market analyzer (legacy class with IO).
     
-    Использует данные с криптобирж для расчёта:
-    - Корреляций между криптоактивами
-    - Relative strength
-    - Market trend indicators
+    DEPRECATED: Use CrossMarketService from src.data.services for new code.
+    This class is kept for backwards compatibility.
     """
-
+    
     def __init__(
         self,
         exchange: Exchange = Exchange.BINANCE,
@@ -89,153 +122,74 @@ class CrossMarketAnalyzer:
     ) -> None:
         self.exchange = exchange
         self.market_type = market_type
-        self._cache: dict[str, pd.DataFrame] = {}
-
+        self.calculator = CrossMarketCalculator()
+    
     async def calculate_features(
         self,
         symbol: str,
-        lookback_hours: int = 168,  # 7 дней
+        lookback_hours: int = 168,
     ) -> CrossMarketFeatures:
         """
-        Рассчитать кросс-рыночные фичи.
+        Calculate cross-market features.
         
-        Args:
-            symbol: торговая пара
-            lookback_hours: период для расчёта
-        
-        Returns:
-            CrossMarketFeatures
+        DEPRECATED: Use CrossMarketService.get_features() for new code.
         """
+        # Import here to avoid circular imports
+        from src.data.collectors import get_collector
+        
         try:
             collector = get_collector(self.exchange)
-
-            # Получаем данные для символа
+            
+            # Fetch data
             symbol_candles = await collector.fetch_ohlcv(
                 symbol=symbol,
                 timeframe="1h",
                 market_type=self.market_type,
                 limit=lookback_hours,
             )
-
+            
             if len(symbol_candles) < 24:
                 return self._create_neutral_features()
-
-            # Получаем BTC для корреляций
+            
             btc_candles = await collector.fetch_ohlcv(
                 symbol="BTC/USDT",
                 timeframe="1h",
                 market_type=self.market_type,
                 limit=lookback_hours,
             )
-
-            # Получаем ETH для relative strength
+            
             eth_candles = await collector.fetch_ohlcv(
                 symbol="ETH/USDT",
                 timeframe="1h",
                 market_type=self.market_type,
                 limit=lookback_hours,
             )
-
-            # Преобразуем в Series
-            symbol_returns = self._to_returns(symbol_candles)
-            btc_returns = self._to_returns(btc_candles)
-            eth_returns = self._to_returns(eth_candles)
-
-            # Рассчитываем корреляции
-            corr_btc_24h = self._rolling_correlation(symbol_returns, btc_returns, 24)
-            corr_btc_7d = self._rolling_correlation(symbol_returns, btc_returns, min(168, len(symbol_returns)))
-
-            # Relative strength
-            rs_btc = self._relative_strength(symbol_returns, btc_returns)
-            rs_eth = self._relative_strength(symbol_returns, eth_returns)
-
-            # Market trend (среднее движение BTC)
-            market_trend = btc_returns.tail(24).sum()  # 24h return
-            market_trend = np.clip(market_trend * 10, -1, 1)  # Нормализуем
-
-            # BTC dominance (упрощённо - соотношение объёмов)
-            btc_vol = sum(float(c.volume) for c in btc_candles[-24:])
-            eth_vol = sum(float(c.volume) for c in eth_candles[-24:]) if eth_candles else 1
-
-            btc_dominance = btc_vol / (btc_vol + eth_vol) if (btc_vol + eth_vol) > 0 else 0.5
-
-            # Risk on/off (упрощённо по BTC тренду)
-            risk_on = float(np.sign(btc_returns.tail(24).mean()))
-
-            return CrossMarketFeatures(
-                correlation_btc_24h=corr_btc_24h,
-                correlation_btc_7d=corr_btc_7d,
-                btc_dominance=btc_dominance,
-                btc_dominance_change=0.0,  # Требует исторические данные
-                market_risk_on=risk_on,
-                relative_strength_btc=rs_btc,
-                relative_strength_eth=rs_eth,
-                crypto_market_trend=float(market_trend),
+            
+            # Convert to returns/volumes
+            symbol_returns = candles_to_returns(symbol_candles)
+            btc_returns = candles_to_returns(btc_candles)
+            eth_returns = candles_to_returns(eth_candles)
+            btc_volumes = candles_to_volumes(btc_candles)
+            eth_volumes = candles_to_volumes(eth_candles)
+            
+            # Compute using pure calculator
+            snapshot = self.calculator.compute(
+                symbol_returns=symbol_returns,
+                btc_returns=btc_returns,
+                eth_returns=eth_returns,
+                btc_volumes=btc_volumes,
+                eth_volumes=eth_volumes,
             )
-
+            
+            # Convert to legacy format
+            return CrossMarketFeatures.from_snapshot(snapshot)
+            
         except Exception as e:
             logger.warning(f"Error calculating cross-market features: {e}")
             return self._create_neutral_features()
-
-    def _to_returns(self, candles: list) -> pd.Series:
-        """Преобразовать свечи в returns."""
-        if not candles:
-            return pd.Series(dtype=float)
-
-        closes = pd.Series([float(c.close) for c in candles])
-        returns = closes.pct_change().dropna()
-        return returns
-
-    def _rolling_correlation(
-        self,
-        series1: pd.Series,
-        series2: pd.Series,
-        window: int,
-    ) -> float:
-        """Рассчитать скользящую корреляцию."""
-        if len(series1) < window or len(series2) < window:
-            return 0.0
-
-        # Выравниваем длины
-        min_len = min(len(series1), len(series2))
-        s1 = series1.tail(min_len).values
-        s2 = series2.tail(min_len).values
-
-        if len(s1) < 2:
-            return 0.0
-
-        # Pearson correlation
-        corr = np.corrcoef(s1[-window:], s2[-window:])[0, 1]
-
-        if np.isnan(corr):
-            return 0.0
-
-        return float(corr)
-
-    def _relative_strength(
-        self,
-        symbol_returns: pd.Series,
-        benchmark_returns: pd.Series,
-    ) -> float:
-        """
-        Рассчитать relative strength.
-        
-        RS > 0: символ сильнее benchmark
-        RS < 0: символ слабее benchmark
-        """
-        if len(symbol_returns) < 24 or len(benchmark_returns) < 24:
-            return 0.0
-
-        symbol_perf = symbol_returns.tail(24).sum()
-        benchmark_perf = benchmark_returns.tail(24).sum()
-
-        rs = symbol_perf - benchmark_perf
-
-        # Нормализуем
-        return float(np.clip(rs * 10, -1, 1))
-
+    
     def _create_neutral_features(self) -> CrossMarketFeatures:
-        """Создать нейтральные фичи."""
+        """Create neutral features."""
         return CrossMarketFeatures(
             correlation_btc_24h=0.5,
             correlation_btc_7d=0.5,
@@ -255,21 +209,9 @@ async def calculate_cross_market_features(
     lookback_hours: int = 168,
 ) -> CrossMarketFeatures:
     """
-    Удобная функция для расчёта кросс-рыночных фичей.
+    Convenience function for calculating cross-market features.
     
-    Args:
-        symbol: торговая пара
-        exchange: биржа
-        market_type: тип рынка
-        lookback_hours: период
-    
-    Returns:
-        CrossMarketFeatures
+    DEPRECATED: Use get_cross_market_features from src.data.services for new code.
     """
     analyzer = CrossMarketAnalyzer(exchange, market_type)
     return await analyzer.calculate_features(symbol, lookback_hours)
-
-
-
-
-

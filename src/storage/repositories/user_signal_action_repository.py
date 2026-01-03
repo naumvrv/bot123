@@ -119,3 +119,5 @@ class UserSignalActionRepository:
         result = await self.session.execute(stmt)
         return result.scalars().all()
 
+
+

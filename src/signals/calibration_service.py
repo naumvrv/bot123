@@ -25,8 +25,8 @@ from src.config import (
 )
 from src.storage import SignalRepository, get_async_session
 from src.storage.retry import retry_db_operation
-from src.strategy.ml_engine.decision_logger import get_decision_logger
-from src.strategy.ml_engine.threshold_manager import get_threshold_manager
+from src.strategy.ml_engine.decision_logger import DecisionLogger
+from src.strategy.ml_engine.threshold_manager import AdaptiveThresholdManager
 
 logger = get_logger(__name__)
 
@@ -45,9 +45,18 @@ class CalibrationService:
     5. Сохраняет историю калибровок для анализа
     """
 
-    def __init__(self) -> None:
-        self.threshold_manager = get_threshold_manager()
-        self.decision_logger = get_decision_logger()
+    def __init__(
+        self,
+        threshold_manager: AdaptiveThresholdManager,
+        decision_logger: DecisionLogger,
+    ) -> None:
+        """
+        Args:
+            threshold_manager: менеджер порогов
+            decision_logger: логгер решений
+        """
+        self.threshold_manager = threshold_manager
+        self.decision_logger = decision_logger
         self.settings = get_settings()
         self._history_path = Path(self.settings.calibration_history_path)
 
@@ -398,16 +407,6 @@ class CalibrationService:
         }
 
 
-# Singleton instance
-_calibration_service: CalibrationService | None = None
-
-
-def get_calibration_service() -> CalibrationService:
-    """Получить singleton сервиса калибровки."""
-    global _calibration_service
-    if _calibration_service is None:
-        _calibration_service = CalibrationService()
-    return _calibration_service
 
 
 

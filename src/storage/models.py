@@ -5,7 +5,6 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any
 
 from sqlalchemy import (
     JSON,
@@ -34,6 +33,7 @@ from src.config import (
     SignalDirection,
     SignalEventType,
 )
+from src.core.types import JsonArray, JsonObject
 
 
 class Base(DeclarativeBase):
@@ -67,6 +67,12 @@ class User(Base):
     )
     profile: Mapped["UserProfile | None"] = relationship(
         "UserProfile", back_populates="user", uselist=False, cascade="all, delete-orphan"
+    )
+    watchlist: Mapped["UserWatchlist | None"] = relationship(
+        "UserWatchlist", back_populates="user", uselist=False, cascade="all, delete-orphan"
+    )
+    notification_subscriptions: Mapped[list["NotificationSubscription"]] = relationship(
+        "NotificationSubscription", back_populates="user", cascade="all, delete-orphan"
     )
 
 
@@ -187,12 +193,64 @@ class UserProfile(Base):
         nullable=False,
     )
 
+    # Режим анализа
+    analysis_mode: Mapped[str] = mapped_column(
+        String(20), default="market_scan", nullable=False
+    )  # "market_scan" | "watchlist" | "both"
+
     # Relationship
     user: Mapped[User] = relationship("User", back_populates="profile")
 
 
+class UserWatchlist(Base):
+    """Список отслеживаемых пар пользователя."""
+
+    __tablename__ = "user_watchlists"
+    __table_args__ = (
+        UniqueConstraint("user_id", name="uq_user_watchlist_user_id"),
+        Index("ix_user_watchlists_user_id", "user_id"),
+        Index("ix_user_watchlists_active", "is_active"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id"), unique=True, nullable=False)
+
+    # Список отслеживаемых пар
+    symbols: Mapped[list[str]] = mapped_column(
+        JSON, default=list, nullable=False
+    )  # ["ETH/USDT", "BTC/USDT"]
+
+    # Таймфреймы для отслеживания
+    timeframes: Mapped[list[str]] = mapped_column(
+        JSON, default=list, nullable=False
+    )  # ["15m", "1h"], пустой = все из user_settings
+
+    # Включено/выключено отслеживание
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+    # Timestamps
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, default=lambda: datetime.now(UTC).replace(tzinfo=None), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime,
+        default=lambda: datetime.now(UTC).replace(tzinfo=None),
+        onupdate=lambda: datetime.now(UTC).replace(tzinfo=None),
+        nullable=False,
+    )
+
+    # Relationship
+    user: Mapped[User] = relationship("User", back_populates="watchlist")
+
+
 class InstrumentsSnapshot(Base):
-    """Снимок отобранных инструментов по режиму."""
+    """
+    DEPRECATED: Снимок отобранных инструментов по режиму.
+    
+    Эта таблица больше не используется (forbid_market_data_cache).
+    Данные инструментов получаются напрямую из API биржи.
+    Таблица удалена миграцией 20260103_drop_market_cache.
+    """
 
     __tablename__ = "instruments_snapshots"
     __table_args__ = (
@@ -205,13 +263,19 @@ class InstrumentsSnapshot(Base):
     mode: Mapped[SelectionMode] = mapped_column(Enum(SelectionMode), nullable=False)
 
     # Ранжированный список символов с scores
-    ranked_symbols: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False)
+    ranked_symbols: Mapped[JsonArray] = mapped_column(JSON, nullable=False)
 
     computed_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(UTC).replace(tzinfo=None), nullable=False)
 
 
 class Candle(Base):
-    """OHLCV свеча."""
+    """
+    DEPRECATED: OHLCV свеча.
+    
+    Эта таблица больше не используется (forbid_market_data_cache).
+    Свечи получаются напрямую из API биржи во время расчётов.
+    Таблица удалена миграцией 20260103_drop_market_cache.
+    """
 
     __tablename__ = "candles"
     __table_args__ = (
@@ -234,7 +298,13 @@ class Candle(Base):
 
 
 class DerivativesMetrics(Base):
-    """Метрики деривативов (OI, funding rate)."""
+    """
+    DEPRECATED: Метрики деривативов (OI, funding rate).
+    
+    Эта таблица больше не используется (forbid_market_data_cache).
+    Метрики получаются напрямую из API биржи во время расчётов.
+    Таблица удалена миграцией 20260103_drop_market_cache.
+    """
 
     __tablename__ = "derivatives_metrics"
     __table_args__ = (
@@ -256,8 +326,14 @@ class Signal(Base):
 
     __tablename__ = "signals"
     __table_args__ = (
-        UniqueConstraint("exchange", "market_type", "symbol", "timeframe", name="uq_active_signal"),
+        # Partial unique index for active signals only (allows storing history)
+        # Created via Alembic migration: CREATE UNIQUE INDEX ... WHERE is_active = true
         Index("ix_signals_active", "is_active"),
+        # CHECK constraints for domain validation (created via migration)
+        # ck_signals_confidence: confidence BETWEEN 0 AND 1
+        # ck_signals_risk_reward: risk_reward >= 0
+        # ck_signals_entry_price: entry_price > 0
+        # ck_signals_stop_loss, ck_signals_tp1, ck_signals_tp2, ck_signals_tp3: > 0
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -293,7 +369,7 @@ class Signal(Base):
     reason: Mapped[list[str]] = mapped_column(JSON, nullable=False)
 
     # Features snapshot (опционально)
-    features_snapshot: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    features_snapshot: Mapped[JsonObject | None] = mapped_column(JSON, nullable=True)
 
     # Model
     model_version: Mapped[str] = mapped_column(String(50), nullable=False)
@@ -332,7 +408,7 @@ class SignalEvent(Base):
     reason: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     # Snapshot на момент события
-    snapshot: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    snapshot: Mapped[JsonObject | None] = mapped_column(JSON, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(UTC).replace(tzinfo=None), nullable=False)
 
@@ -379,10 +455,10 @@ class ModelVersion(Base):
     artifact_path: Mapped[str] = mapped_column(String(500), nullable=False)
 
     # Метрики
-    metrics: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+    metrics: Mapped[JsonObject] = mapped_column(JSON, nullable=False)
 
     # Параметры обучения
-    train_params: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    train_params: Mapped[JsonObject | None] = mapped_column(JSON, nullable=True)
 
     # Период данных
     train_start: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
@@ -429,9 +505,9 @@ class BacktestRun(Base):
     profit_factor: Mapped[float | None] = mapped_column(Float, nullable=True)
 
     # Детальные метрики
-    metrics_by_timeframe: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
-    metrics_by_regime: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
-    confidence_vs_outcome: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    metrics_by_timeframe: Mapped[JsonObject | None] = mapped_column(JSON, nullable=True)
+    metrics_by_regime: Mapped[JsonObject | None] = mapped_column(JSON, nullable=True)
+    confidence_vs_outcome: Mapped[JsonObject | None] = mapped_column(JSON, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(UTC).replace(tzinfo=None), nullable=False)
 
@@ -482,7 +558,7 @@ class ModelDecision(Base):
     max_adverse_excursion: Mapped[float | None] = mapped_column(Float, nullable=True)  # MAE
 
     # Features snapshot (опционально для анализа)
-    features_snapshot: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    features_snapshot: Mapped[JsonObject | None] = mapped_column(JSON, nullable=True)
 
     # Модель
     model_version: Mapped[str] = mapped_column(String(50), nullable=False)
@@ -528,5 +604,159 @@ class ThresholdConfig(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(UTC).replace(tzinfo=None), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=lambda: datetime.now(UTC).replace(tzinfo=None), onupdate=lambda: datetime.now(UTC).replace(tzinfo=None), nullable=False
+    )
+
+
+class NotificationSubscription(Base):
+    """Подписка пользователя на уведомления."""
+
+    __tablename__ = "notification_subscriptions"
+    __table_args__ = (
+        UniqueConstraint("user_id", "event_type", "channel", name="uq_notification_subscription"),
+        Index("ix_notification_subscriptions_user_id", "user_id"),
+        Index("ix_notification_subscriptions_active", "user_id", "event_type", "is_enabled"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id"), nullable=False)
+
+    # Тип события
+    event_type: Mapped[str] = mapped_column(String(50), nullable=False)  # new_signal, signal_cancelled, signal_updated
+
+    # Канал доставки
+    channel: Mapped[str] = mapped_column(String(20), nullable=False)  # telegram, email
+
+    # Статус подписки
+    is_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+    # Лимит rate для этой подписки (может переопределять глобальный)
+    rate_limit_per_minute: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    # Настройки подписки (фильтры, форматы и т.д.)
+    preferences: Mapped[JsonObject] = mapped_column(JSON, default=dict, nullable=False)
+
+    # Timestamps
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, default=lambda: datetime.now(UTC).replace(tzinfo=None), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime,
+        default=lambda: datetime.now(UTC).replace(tzinfo=None),
+        onupdate=lambda: datetime.now(UTC).replace(tzinfo=None),
+        nullable=False,
+    )
+
+    # Relationships
+    user: Mapped[User] = relationship("User", back_populates="notification_subscriptions")
+    notifications: Mapped[list["Notification"]] = relationship(
+        "Notification", back_populates="subscription", cascade="all, delete-orphan"
+    )
+
+
+class Notification(Base):
+    """Уведомление для доставки."""
+
+    __tablename__ = "notifications"
+    __table_args__ = (
+        Index("ix_notifications_status_retry", "status", "next_retry_at"),
+        Index("ix_notifications_subscription_id", "subscription_id"),
+        Index("ix_notifications_created_at", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    subscription_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("notification_subscriptions.id"), nullable=False
+    )
+
+    # Канал доставки (дублируется для быстрого доступа)
+    channel: Mapped[str] = mapped_column(String(20), nullable=False)
+
+    # Шаблон сообщения
+    message_template: Mapped[str] = mapped_column(String(100), nullable=False)
+
+    # Переменные для шаблона
+    template_vars: Mapped[JsonObject] = mapped_column(JSON, nullable=False)
+
+    # Статус доставки
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="pending"
+    )  # pending, sent, failed, retrying
+
+    # Количество попыток отправки
+    attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+    # Время следующей попытки (для retry)
+    next_retry_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    # Время доставки
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    # Сообщение об ошибке (если доставка не удалась)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    # Timestamps
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, default=lambda: datetime.now(UTC).replace(tzinfo=None), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime,
+        default=lambda: datetime.now(UTC).replace(tzinfo=None),
+        onupdate=lambda: datetime.now(UTC).replace(tzinfo=None),
+        nullable=False,
+    )
+
+    # Relationship
+    subscription: Mapped[NotificationSubscription] = relationship(
+        "NotificationSubscription", back_populates="notifications"
+    )
+
+
+class ScheduledTask(Base):
+    """Запланированная задача scheduler."""
+
+    __tablename__ = "scheduled_tasks"
+    __table_args__ = (
+        UniqueConstraint("name", name="uq_scheduled_task_name"),
+        Index("ix_scheduled_tasks_name", "name"),
+        Index("ix_scheduled_tasks_next_run_at", "next_run_at"),
+        Index("ix_scheduled_tasks_enabled", "enabled"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
+
+    # Интервал выполнения в секундах
+    interval_seconds: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    # Приоритет задачи (1=CRITICAL, 2=HIGH, 3=NORMAL, 4=LOW)
+    priority: Mapped[int] = mapped_column(Integer, nullable=False, default=3)
+
+    # Время последнего выполнения
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    # Время следующего выполнения
+    next_run_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+    # Счетчик успешных выполнений
+    run_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+    # Счетчик ошибок
+    error_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+    # Включена ли задача
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+    # Дополнительная конфигурация (JSON)
+    config: Mapped[JsonObject] = mapped_column(JSON, default=dict, nullable=False)
+
+    # Timestamps
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, default=lambda: datetime.now(UTC).replace(tzinfo=None), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime,
+        default=lambda: datetime.now(UTC).replace(tzinfo=None),
+        onupdate=lambda: datetime.now(UTC).replace(tzinfo=None),
+        nullable=False,
     )
 

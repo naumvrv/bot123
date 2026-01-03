@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -63,6 +64,8 @@ class UserProfileRepository:
         """
         Получить или создать профиль пользователя.
         
+        Идемпотентная операция: обрабатывает race conditions через IntegrityError.
+        
         Args:
             user_id: ID пользователя в таблице users
             interface_level: уровень интерфейса ("beginner" | "advanced" | "pro")
@@ -85,8 +88,16 @@ class UserProfileRepository:
             preferred_symbols=preferred_symbols or [],
         )
         self.session.add(profile)
-        await self.session.flush()
-        return profile, True
+        try:
+            await self.session.flush()
+            return profile, True
+        except IntegrityError:
+            # Race condition: другой процесс создал профиль
+            await self.session.rollback()
+            profile = await self.get_profile(user_id)
+            if profile:
+                return profile, False
+            raise  # Неизвестная ошибка
 
     async def update_profile(
         self,
@@ -124,4 +135,6 @@ class UserProfileRepository:
             profile.preferred_symbols = preferred_symbols
 
         return profile
+
+
 

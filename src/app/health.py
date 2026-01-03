@@ -1,19 +1,62 @@
 """
 Health checks для мониторинга состояния системы.
+
+Предоставляет проверки готовности (readiness) и живучести (liveness):
+- Application state
+- БД доступна и отвечает
+- ML модель загружена и работает
+- Компоненты (scheduler, notifier) работают
+
+Используется в Docker HEALTHCHECK и k8s probes.
 """
 from __future__ import annotations
 
+import time
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
+from sqlalchemy import func, select
+
+from src.app.interfaces import ComponentHealth
+from src.app.state import AppState, HealthStatus
 from src.config import get_logger, get_settings
+from src.common.types import JsonObject
 from src.storage import get_async_session
 from src.storage.models import Signal
-from sqlalchemy import select, func
 
 logger = get_logger(__name__)
 
 
-async def check_db_health() -> dict[str, Any]:
+@dataclass
+class ApplicationHealth:
+    """Complete application health status."""
+    
+    state: AppState
+    status: HealthStatus
+    components: dict[str, "ComponentHealth"]
+    timestamp: datetime
+    
+    def to_dict(self) -> JsonObject:
+        """Convert to JSON-serializable dictionary."""
+        return {
+            "state": self.state.name,
+            "status": self.status.value,
+            "components": {
+                name: {
+                    "name": comp.name,
+                    "status": comp.status.value,
+                    "latency_ms": comp.latency_ms,
+                    "details": comp.details,
+                    "error": comp.error,
+                }
+                for name, comp in self.components.items()
+            },
+            "timestamp": self.timestamp.isoformat(),
+        }
+
+
+async def check_db_health() -> JsonObject:
     """
     Проверить здоровье подключения к БД.
     
@@ -54,7 +97,7 @@ async def check_db_health() -> dict[str, Any]:
         }
 
 
-async def check_model_health(model_path: str | None = None) -> dict[str, Any]:
+async def check_model_health(model_path: str | None = None) -> JsonObject:
     """
     Проверить здоровье ML модели.
     
@@ -122,36 +165,129 @@ async def check_model_health(model_path: str | None = None) -> dict[str, Any]:
         }
 
 
-async def check_overall_health() -> dict[str, Any]:
+async def check_overall_health() -> JsonObject:
     """
     Проверить общее здоровье системы.
     
     Returns:
         {
             "status": "healthy" | "degraded" | "unhealthy",
+            "app_state": str,
             "db": {...},
             "model": {...},
+            "components": {...},
             "timestamp": str
         }
     """
-    from datetime import UTC, datetime
+    # Check Application state
+    app_state = "unknown"
+    app_components: dict[str, Any] = {}
     
+    try:
+        from src.app.main import _global_app
+        if _global_app:
+            app_state = _global_app.state.name
+            app_components = {
+                "model_loaded": _global_app.model is not None,
+                "bot_running": _global_app.bot_app is not None,
+                "scheduler_running": _global_app.scheduler is not None,
+                "notifier_running": _global_app.notifier is not None,
+            }
+    except ImportError:
+        pass
+    
+    # Run health checks
     db_health = await check_db_health()
     model_health = await check_model_health()
     
-    # Определяем общий статус
-    if db_health["status"] == "healthy" and model_health["status"] == "healthy":
-        overall_status = "healthy"
-    elif db_health["status"] == "unhealthy" or model_health["status"] == "unhealthy":
+    # Determine overall status
+    if db_health["status"] == "unhealthy":
         overall_status = "unhealthy"
+    elif model_health["status"] == "unhealthy":
+        # Model can be unhealthy but system can still be degraded (not unhealthy)
+        overall_status = "degraded"
+    elif db_health["status"] == "healthy" and model_health["status"] == "healthy":
+        overall_status = "healthy"
     else:
+        overall_status = "degraded"
+    
+    # Override based on app state
+    if app_state == "FAILED":
+        overall_status = "unhealthy"
+    elif app_state == "STARTING":
+        overall_status = "starting"
+    elif app_state == "DEGRADED":
         overall_status = "degraded"
     
     return {
         "status": overall_status,
+        "app_state": app_state,
         "db": db_health,
         "model": model_health,
+        "components": app_components,
         "timestamp": datetime.now(UTC).isoformat(),
     }
 
+
+async def get_application_health() -> ApplicationHealth:
+    """
+    Get structured application health.
+    
+    Returns:
+        ApplicationHealth dataclass
+    """
+    from src.app.interfaces import ComponentHealth
+    
+    # Get app state
+    try:
+        from src.app.main import _global_app
+        app_state = _global_app.state if _global_app else AppState.FAILED
+    except ImportError:
+        app_state = AppState.FAILED
+    
+    # Collect component health
+    components: dict[str, ComponentHealth] = {}
+    
+    # DB health
+    db_start = time.time()
+    db_result = await check_db_health()
+    components["database"] = ComponentHealth(
+        name="database",
+        status=HealthStatus.HEALTHY if db_result["status"] == "healthy" else HealthStatus.UNHEALTHY,
+        latency_ms=(time.time() - db_start) * 1000,
+        details={"signals_count": db_result.get("signals_count")},
+        error=db_result.get("error"),
+    )
+    
+    # Model health
+    model_start = time.time()
+    model_result = await check_model_health()
+    components["model"] = ComponentHealth(
+        name="model",
+        status=HealthStatus.HEALTHY if model_result["status"] == "healthy" else HealthStatus.UNHEALTHY,
+        latency_ms=(time.time() - model_start) * 1000,
+        details={
+            "version": model_result.get("model_version"),
+            "type": model_result.get("model_type"),
+        },
+        error=model_result.get("error"),
+    )
+    
+    # Determine overall status
+    all_healthy = all(c.status == HealthStatus.HEALTHY for c in components.values())
+    any_unhealthy = any(c.status == HealthStatus.UNHEALTHY for c in components.values())
+    
+    if app_state == AppState.RUNNING and all_healthy:
+        overall_status = HealthStatus.HEALTHY
+    elif app_state in (AppState.FAILED, AppState.STOPPED) or any_unhealthy:
+        overall_status = HealthStatus.UNHEALTHY
+    else:
+        overall_status = HealthStatus.DEGRADED
+    
+    return ApplicationHealth(
+        state=app_state,
+        status=overall_status,
+        components=components,
+        timestamp=datetime.now(UTC),
+    )
 

@@ -16,6 +16,7 @@ from typing import Any
 
 import pandas as pd
 
+from src.analysis.contracts import regime_to_ml_context
 from src.analysis.indicators.core import calculate_atr
 from src.analysis.regime_detector import Regime, detect_regime
 from src.config import (
@@ -208,17 +209,9 @@ class SignalGenerator:
         regime = detect_regime(df)
 
         # Конвертируем regime в числовые значения для ML
-        regime_trend = {
-            RegimeTrend.UP: 1,
-            RegimeTrend.DOWN: -1,
-            RegimeTrend.RANGE: 0,
-        }.get(regime.trend, 0)
-
-        regime_volatility = {
-            RegimeVolatility.HIGH: 1,
-            RegimeVolatility.LOW: -1,
-            RegimeVolatility.NORMAL: 0,
-        }.get(regime.volatility, 0)
+        # Using unified mapping function from contracts
+        regime_snapshot = regime.to_snapshot()
+        regime_trend, regime_volatility = regime_to_ml_context(regime_snapshot)
 
         symbol_group = _get_symbol_group(symbol)
 

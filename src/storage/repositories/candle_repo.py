@@ -1,8 +1,13 @@
 """
-Репозиторий для работы со свечами.
+DEPRECATED: Репозиторий для работы со свечами.
+
+Этот репозиторий больше не используется (forbid_market_data_cache).
+Рыночные данные (свечи, OI, funding rate) получаются напрямую из API биржи.
+Таблицы удалены миграцией 20260103_drop_market_cache.
 """
 from __future__ import annotations
 
+import warnings
 from collections.abc import Sequence
 from datetime import datetime
 from decimal import Decimal
@@ -16,7 +21,20 @@ from src.storage.models import Candle, DerivativesMetrics
 
 
 class CandleRepository:
-    """Репозиторий для Candle и DerivativesMetrics."""
+    """
+    DEPRECATED: Репозиторий для Candle и DerivativesMetrics.
+    
+    Не используется — таблицы удалены. Оставлен для совместимости,
+    но все методы вызовут DeprecationWarning.
+    """
+    
+    def __init__(self, session: AsyncSession) -> None:
+        warnings.warn(
+            "CandleRepository is deprecated. Market data should be fetched directly from exchange APIs.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        self.session = session
 
     def __init__(self, session: AsyncSession) -> None:
         self.session = session

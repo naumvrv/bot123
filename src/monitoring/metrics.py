@@ -15,9 +15,9 @@ from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Any
 
 from src.config import get_logger
+from src.common.types import JsonObject
 
 logger = get_logger(__name__)
 
@@ -90,9 +90,9 @@ class Alert:
     component: str
     message: str
     timestamp: datetime = field(default_factory=lambda: datetime.now(UTC))
-    context: dict[str, Any] = field(default_factory=dict)
+    context: JsonObject = field(default_factory=dict)
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> JsonObject:
         return {
             "level": self.level,
             "component": self.component,
@@ -284,7 +284,7 @@ class AlertManager:
         level: str,
         component: str,
         message: str,
-        context: dict[str, Any],
+        context: JsonObject,
         alert_key: str,
     ) -> None:
         """Сгенерировать алёрт."""
@@ -518,6 +518,77 @@ class MetricsCollector:
             'Number of active alerts',
         )
 
+        # === Scheduler ===
+        self.scheduler_task_errors_total = Counter(
+            'crypto_bot_scheduler_task_errors_total',
+            'Total number of task execution errors',
+            ['task_name'],
+        )
+
+        self.scheduler_task_duration_seconds = Histogram(
+            'crypto_bot_scheduler_task_duration_seconds',
+            'Task execution duration in seconds',
+            ['task_name'],
+            buckets=[0.1, 0.5, 1.0, 5.0, 10.0, 30.0, 60.0, 300.0, 600.0],
+        )
+
+        self.scheduler_task_running = Gauge(
+            'crypto_bot_scheduler_task_running',
+            'Number of currently running tasks',
+            ['task_name'],
+        )
+
+        self.scheduler_task_runs_total = Counter(
+            'crypto_bot_scheduler_task_runs_total',
+            'Total number of task runs',
+            ['task_name', 'status'],  # status: success, error, timeout
+        )
+
+        # === ML Worker (ERROR-58/59/63) ===
+        self.ml_worker_status = Gauge(
+            'crypto_bot_ml_worker_status',
+            'ML Worker status (1=running, 0.5=degraded, 0=stopped)',
+        )
+
+        self.ml_worker_inference_duration = Histogram(
+            'crypto_bot_ml_worker_inference_seconds',
+            'ML Worker inference duration',
+            buckets=[0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0],
+        )
+
+        self.ml_worker_requests_total = Counter(
+            'crypto_bot_ml_worker_requests_total',
+            'Total ML Worker inference requests',
+            ['status'],  # success, error, timeout, validation_failed
+        )
+
+        self.ml_worker_restarts_total = Counter(
+            'crypto_bot_ml_worker_restarts_total',
+            'Total ML Worker restarts',
+        )
+
+        self.ml_worker_consecutive_errors = Gauge(
+            'crypto_bot_ml_worker_consecutive_errors',
+            'Number of consecutive ML Worker errors',
+        )
+
+        self.ml_worker_error_rate = Gauge(
+            'crypto_bot_ml_worker_error_rate',
+            'ML Worker error rate (0-1)',
+        )
+
+        self.ml_worker_avg_inference_ms = Gauge(
+            'crypto_bot_ml_worker_avg_inference_ms',
+            'Average ML Worker inference time in milliseconds',
+        )
+
+        self.ml_confidence_distribution = Histogram(
+            'crypto_bot_ml_confidence_distribution',
+            'Distribution of ML confidence scores',
+            ['direction'],  # BUY, SELL
+            buckets=[0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95, 1.0],
+        )
+
         logger.info("Prometheus metrics initialized")
 
     def start_server(self) -> None:
@@ -730,6 +801,136 @@ class MetricsCollector:
             return
 
         self.active_alerts.set(count)
+
+    def record_scheduler_task_error(self, task_name: str) -> None:
+        """Записать ошибку выполнения задачи."""
+        if not PROMETHEUS_AVAILABLE:
+            return
+
+        self.scheduler_task_errors_total.labels(task_name=task_name).inc()
+        self.scheduler_task_runs_total.labels(task_name=task_name, status="error").inc()
+
+    def record_scheduler_task_duration(self, task_name: str, duration_seconds: float) -> None:
+        """Записать длительность выполнения задачи."""
+        if not PROMETHEUS_AVAILABLE:
+            return
+
+        self.scheduler_task_duration_seconds.labels(task_name=task_name).observe(duration_seconds)
+
+    def update_scheduler_task_running(self, task_name: str, count: int) -> None:
+        """Обновить количество выполняющихся задач."""
+        if not PROMETHEUS_AVAILABLE:
+            return
+
+        self.scheduler_task_running.labels(task_name=task_name).set(count)
+
+    def record_scheduler_task_run(self, task_name: str, status: str) -> None:
+        """
+        Записать выполнение задачи.
+        
+        Args:
+            task_name: имя задачи
+            status: статус выполнения (success, error, timeout)
+        """
+        if not PROMETHEUS_AVAILABLE:
+            return
+
+        self.scheduler_task_runs_total.labels(task_name=task_name, status=status).inc()
+
+    # === ML Worker Metrics (ERROR-63) ===
+
+    def update_ml_worker_status(
+        self,
+        running: bool,
+        degraded: bool,
+    ) -> None:
+        """
+        Update ML Worker status.
+        
+        Args:
+            running: Whether worker is running
+            degraded: Whether worker is in degraded mode
+        """
+        if not PROMETHEUS_AVAILABLE:
+            return
+
+        if not running:
+            status = 0.0
+        elif degraded:
+            status = 0.5
+        else:
+            status = 1.0
+
+        self.ml_worker_status.set(status)
+
+    def record_ml_worker_inference(
+        self,
+        duration_seconds: float,
+        success: bool,
+        timeout: bool = False,
+        validation_failed: bool = False,
+        direction: str | None = None,
+        confidence: float | None = None,
+    ) -> None:
+        """
+        Record ML Worker inference metrics.
+        
+        Args:
+            duration_seconds: Inference duration
+            success: Whether inference was successful
+            timeout: Whether inference timed out
+            validation_failed: Whether input validation failed
+            direction: Prediction direction (BUY/SELL)
+            confidence: Prediction confidence
+        """
+        if not PROMETHEUS_AVAILABLE:
+            return
+
+        # Record duration
+        self.ml_worker_inference_duration.observe(duration_seconds)
+
+        # Record status
+        if validation_failed:
+            status = "validation_failed"
+        elif timeout:
+            status = "timeout"
+        elif success:
+            status = "success"
+        else:
+            status = "error"
+        self.ml_worker_requests_total.labels(status=status).inc()
+
+        # Record confidence distribution for successful predictions
+        if success and direction and confidence:
+            self.ml_confidence_distribution.labels(direction=direction).observe(confidence)
+
+    def record_ml_worker_restart(self) -> None:
+        """Record ML Worker restart."""
+        if not PROMETHEUS_AVAILABLE:
+            return
+
+        self.ml_worker_restarts_total.inc()
+
+    def update_ml_worker_stats(
+        self,
+        consecutive_errors: int,
+        error_rate: float,
+        avg_inference_ms: float,
+    ) -> None:
+        """
+        Update ML Worker aggregated stats.
+        
+        Args:
+            consecutive_errors: Number of consecutive errors
+            error_rate: Error rate (0-1)
+            avg_inference_ms: Average inference time in milliseconds
+        """
+        if not PROMETHEUS_AVAILABLE:
+            return
+
+        self.ml_worker_consecutive_errors.set(consecutive_errors)
+        self.ml_worker_error_rate.set(error_rate)
+        self.ml_worker_avg_inference_ms.set(avg_inference_ms)
 
     @contextmanager
     def measure_time(self, metric_name: str) -> Generator[None, None, None]:

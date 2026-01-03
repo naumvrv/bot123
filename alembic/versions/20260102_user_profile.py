@@ -43,3 +43,5 @@ def downgrade() -> None:
     op.drop_index('ix_user_profiles_user_id', table_name='user_profiles')
     op.drop_table('user_profiles')
 
+
+

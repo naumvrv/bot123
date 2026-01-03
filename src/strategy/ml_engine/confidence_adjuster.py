@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from src.config import get_logger
-from src.strategy.ml_engine.decision_logger import DecisionLogger, get_decision_logger
+from src.strategy.ml_engine.decision_logger import DecisionLogger
 
 logger = get_logger(__name__)
 
@@ -63,9 +63,8 @@ class ConfidenceAdjuster:
         self._update_factors()
 
     @property
-    def logger(self) -> DecisionLogger:
-        if self._logger is None:
-            self._logger = get_decision_logger()
+    def logger(self) -> DecisionLogger | None:
+        """Get decision logger (может быть None если не передан в конструктор)."""
         return self._logger
 
     def adjust_confidence(
@@ -292,15 +291,5 @@ class ConfidenceAdjuster:
         }
 
 
-# Singleton instance
-_confidence_adjuster: ConfidenceAdjuster | None = None
-
-
-def get_confidence_adjuster() -> ConfidenceAdjuster:
-    """Получить singleton корректора confidence."""
-    global _confidence_adjuster
-    if _confidence_adjuster is None:
-        _confidence_adjuster = ConfidenceAdjuster()
-    return _confidence_adjuster
 
 

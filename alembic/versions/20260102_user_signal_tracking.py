@@ -42,3 +42,5 @@ def downgrade() -> None:
     op.drop_index('ix_user_signal_actions_user_id', table_name='user_signal_actions')
     op.drop_table('user_signal_actions')
 
+
+

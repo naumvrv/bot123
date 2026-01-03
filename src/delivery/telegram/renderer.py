@@ -106,6 +106,7 @@ class SignalRenderer:
         signal: SignalCandidate,
         context: MLDecisionContext | None = None,
         explanation: SignalExplanation | None = None,
+        rejection_reasons: list[str] | None = None,
     ) -> str:
         """
         Рендер для уровня Advanced.
@@ -159,9 +160,10 @@ class SignalRenderer:
         lines.append("")
 
         # Причины отклонения (если есть)
-        if signal.rejection_reasons:
+        reasons = rejection_reasons or signal.rejection_reasons
+        if reasons:
             lines.append("*Причины отклонения:*")
-            for reason in signal.rejection_reasons:
+            for reason in reasons:
                 lines.append(f"  • {reason}")
             lines.append("")
 
@@ -197,6 +199,7 @@ class SignalRenderer:
         signal: SignalCandidate,
         context: MLDecisionContext | None = None,
         explanation: SignalExplanation | None = None,
+        rejection_reasons: list[str] | None = None,
     ) -> str:
         """
         Рендер для уровня Pro.
@@ -307,9 +310,10 @@ class SignalRenderer:
 
         # Rejection Pipeline (по заданию: Rejected? ❌)
         lines.append("*Rejection Pipeline:*")
-        if signal.rejection_reasons:
+        reasons = rejection_reasons or signal.rejection_reasons
+        if reasons:
             lines.append(f"  *Rejected?* ❌")
-            for reason in signal.rejection_reasons:
+            for reason in reasons:
                 lines.append(f"    • {reason}")
         else:
             lines.append(f"  *Rejected?* ✅")

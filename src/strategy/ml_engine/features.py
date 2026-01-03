@@ -22,6 +22,7 @@ from src.analysis.indicators.core import (
     detect_break_of_structure,
     detect_higher_highs_lows,
 )
+from src.analysis.regime_detector.detector import RegimeDetectionConfig
 from src.config import (
     FEATURE_NAMES,
     MAJOR_ALTS,
@@ -130,8 +131,9 @@ class FeaturesSnapshot:
 class FeatureBuilder:
     """Построитель фич из OHLCV данных."""
 
-    def __init__(self) -> None:
+    def __init__(self, regime_config: RegimeDetectionConfig | None = None) -> None:
         self.config = IndicatorConfig
+        self.regime_config = regime_config or RegimeDetectionConfig.from_settings()
 
     def build_features(
         self,
@@ -267,15 +269,18 @@ class FeatureBuilder:
 
     def _detect_trend_regime(self, df: pd.DataFrame) -> pd.Series:
         """
-        Определить тренд: 1=up, -1=down, 0=range.
+        Determine trend: 1=up, -1=down, 0=range.
+        
+        Uses thresholds from RegimeDetectionConfig for consistency.
         """
         ema_ratio = df["ema_50_200_ratio"]
         adx = df["adx"]
+        adx_threshold = self.regime_config.adx_trend_threshold
 
-        # Тренд вверх: EMA50 > EMA200 и ADX > threshold
-        up = (ema_ratio > 1.0) & (adx > 25)
-        # Тренд вниз: EMA50 < EMA200 и ADX > threshold
-        down = (ema_ratio < 1.0) & (adx > 25)
+        # Trend up: EMA50 > EMA200 and ADX > threshold
+        up = (ema_ratio > 1.0) & (adx > adx_threshold)
+        # Trend down: EMA50 < EMA200 and ADX > threshold
+        down = (ema_ratio < 1.0) & (adx > adx_threshold)
 
         result = pd.Series(0, index=df.index)
         result[up] = 1
@@ -285,13 +290,19 @@ class FeatureBuilder:
 
     def _detect_volatility_regime(self, df: pd.DataFrame) -> pd.Series:
         """
-        Определить волатильность: 1=high, -1=low, 0=normal.
+        Determine volatility: 1=high, -1=low, 0=normal.
+        
+        Uses thresholds from RegimeDetectionConfig for consistency.
+        Note: atr_percentile in df is normalized to 0-1 range,
+        while config thresholds are in 0-100 range.
         """
         atr_pct = df["atr_percentile"]
+        high_threshold = self.regime_config.atr_high_vol_percentile / 100.0
+        low_threshold = self.regime_config.atr_low_vol_percentile / 100.0
 
         result = pd.Series(0, index=df.index)
-        result[atr_pct > 0.75] = 1  # High volatility
-        result[atr_pct < 0.25] = -1  # Low volatility
+        result[atr_pct > high_threshold] = 1  # High volatility
+        result[atr_pct < low_threshold] = -1  # Low volatility
 
         return result
 

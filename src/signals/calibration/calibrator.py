@@ -68,3 +68,5 @@ class SimpleCalibrator:
         # TODO: применить калибровку
         return confidence
 
+
+

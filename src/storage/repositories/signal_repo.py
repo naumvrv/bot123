@@ -6,7 +6,6 @@ from __future__ import annotations
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import Any
 
 from sqlalchemy import and_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,6 +19,7 @@ from src.config import (
     SignalDirection,
     SignalEventType,
 )
+from src.core.types import JsonArray, JsonObject
 from src.storage.models import (
     BacktestRun,
     InstrumentsSnapshot,
@@ -31,7 +31,12 @@ from src.storage.retry import retry_db_operation
 
 
 class SignalRepository:
-    """Репозиторий для Signal, SignalEvent, ModelVersion, BacktestRun."""
+    """
+    Репозиторий для Signal, SignalEvent, ModelVersion, BacktestRun.
+    
+    Предоставляет CRUD операции для торговых сигналов, версий моделей,
+    и результатов бэктестов. Все JSON поля типизированы через JsonObject/JsonArray.
+    """
 
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
@@ -97,7 +102,7 @@ class SignalRepository:
         regime_volatility: RegimeVolatility,
         reason: list[str],
         model_version: str,
-        features_snapshot: dict[str, Any] | None = None,
+        features_snapshot: JsonObject | None = None,
     ) -> Signal:
         """Создать новый сигнал."""
         # Деактивируем старый сигнал если есть
@@ -144,6 +149,91 @@ class SignalRepository:
         self.session.add(new_event)
 
         return signal
+
+    async def create_or_update_signal(
+        self,
+        exchange: Exchange,
+        market_type: MarketType,
+        symbol: str,
+        timeframe: str,
+        direction: SignalDirection,
+        entry_price: Decimal,
+        entry_zone_low: Decimal,
+        entry_zone_high: Decimal,
+        stop_loss: Decimal,
+        tp1: Decimal,
+        tp2: Decimal,
+        tp3: Decimal,
+        risk_reward: float,
+        confidence: float,
+        regime_trend: RegimeTrend,
+        regime_volatility: RegimeVolatility,
+        reason: list[str],
+        model_version: str,
+        features_snapshot: JsonObject | None = None,
+    ) -> Signal:
+        """
+        Создать или обновить сигнал (deduplication для ручных сканов).
+        
+        Args:
+            (same as create_signal)
+            
+        Returns:
+            Signal (existing or newly created)
+        """
+        # Проверяем, есть ли уже активный сигнал для этого инструмента/TF
+        existing = await self.get_active_signal(exchange, market_type, symbol, timeframe)
+        
+        if existing:
+            # Обновляем существующий (если параметры изменились)
+            existing.direction = direction
+            existing.entry_price = entry_price
+            existing.entry_zone_low = entry_zone_low
+            existing.entry_zone_high = entry_zone_high
+            existing.stop_loss = stop_loss
+            existing.tp1 = tp1
+            existing.tp2 = tp2
+            existing.tp3 = tp3
+            existing.risk_reward = risk_reward
+            existing.confidence = confidence
+            existing.regime_trend = regime_trend
+            existing.regime_volatility = regime_volatility
+            existing.reason = reason
+            existing.model_version = model_version
+            existing.features_snapshot = features_snapshot
+            
+            # Добавляем событие UPDATED
+            update_event = SignalEvent(
+                signal_id=existing.id,
+                event_type=SignalEventType.UPDATED,
+                reason="Manual scan update",
+            )
+            self.session.add(update_event)
+            
+            return existing
+        else:
+            # Создаём новый
+            return await self.create_signal(
+                exchange=exchange,
+                market_type=market_type,
+                symbol=symbol,
+                timeframe=timeframe,
+                direction=direction,
+                entry_price=entry_price,
+                entry_zone_low=entry_zone_low,
+                entry_zone_high=entry_zone_high,
+                stop_loss=stop_loss,
+                tp1=tp1,
+                tp2=tp2,
+                tp3=tp3,
+                risk_reward=risk_reward,
+                confidence=confidence,
+                regime_trend=regime_trend,
+                regime_volatility=regime_volatility,
+                reason=reason,
+                model_version=model_version,
+                features_snapshot=features_snapshot,
+            )
 
     async def update_signal(
         self,
@@ -327,8 +417,8 @@ class SignalRepository:
         version: str,
         model_type: str,
         artifact_path: str,
-        metrics: dict[str, Any],
-        train_params: dict[str, Any] | None = None,
+        metrics: JsonObject,
+        train_params: JsonObject | None = None,
         train_start: datetime | None = None,
         train_end: datetime | None = None,
         set_active: bool = False,
@@ -383,7 +473,7 @@ class SignalRepository:
         exchange: Exchange,
         market_type: MarketType,
         mode: str,
-        ranked_symbols: list[dict[str, Any]],
+        ranked_symbols: JsonArray,
     ) -> InstrumentsSnapshot:
         """Сохранить снимок инструментов."""
         from src.config import SelectionMode
@@ -420,9 +510,9 @@ class SignalRepository:
         timeframe: str | None = None,
         model_version: str | None = None,
         profit_factor: float | None = None,
-        metrics_by_timeframe: dict[str, Any] | None = None,
-        metrics_by_regime: dict[str, Any] | None = None,
-        confidence_vs_outcome: dict[str, Any] | None = None,
+        metrics_by_timeframe: JsonObject | None = None,
+        metrics_by_regime: JsonObject | None = None,
+        confidence_vs_outcome: JsonObject | None = None,
     ) -> BacktestRun:
         """Создать запись о бэктесте."""
         run = BacktestRun(

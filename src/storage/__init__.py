@@ -1,5 +1,8 @@
 """
 Модуль хранения данных.
+
+Примечание: Candle, DerivativesMetrics, InstrumentsSnapshot, CandleRepository
+помечены как DEPRECATED (forbid_market_data_cache). Таблицы удалены миграцией.
 """
 from src.storage.database import (
     AsyncSessionLocal,
@@ -11,9 +14,9 @@ from src.storage.database import (
 from src.storage.models import (
     BacktestRun,
     Base,
-    Candle,
-    DerivativesMetrics,
-    InstrumentsSnapshot,
+    Candle,  # DEPRECATED
+    DerivativesMetrics,  # DEPRECATED
+    InstrumentsSnapshot,  # DEPRECATED
     ModelVersion,
     Signal,
     SignalEvent,
@@ -24,11 +27,12 @@ from src.storage.models import (
     UserSubscription,
 )
 from src.storage.repositories import (
-    CandleRepository,
+    CandleRepository,  # DEPRECATED
     SignalRepository,
     UserRepository,
     UserProfileRepository,
     UserSignalActionRepository,
+    WatchlistRepository,
 )
 
 __all__ = [
@@ -45,18 +49,21 @@ __all__ = [
     "UserProfile",
     "UserSubscription",
     "UserSignalAction",
-    "InstrumentsSnapshot",
-    "Candle",
-    "DerivativesMetrics",
     "Signal",
     "SignalEvent",
     "ModelVersion",
     "BacktestRun",
+    # DEPRECATED models (tables dropped, kept for compatibility)
+    "InstrumentsSnapshot",
+    "Candle",
+    "DerivativesMetrics",
     # Repositories
     "UserRepository",
     "UserProfileRepository",
     "UserSignalActionRepository",
-    "CandleRepository",
+    "WatchlistRepository",
     "SignalRepository",
+    # DEPRECATED repository
+    "CandleRepository",
 ]
 

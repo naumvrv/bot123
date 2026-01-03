@@ -49,7 +49,17 @@ AsyncSessionLocal = async_sessionmaker(
 
 @asynccontextmanager
 async def get_async_session() -> AsyncGenerator[AsyncSession, None]:
-    """Контекстный менеджер для async сессии."""
+    """
+    Контекстный менеджер для async сессии с автоматическим управлением транзакциями.
+    
+    Правила использования:
+    - Одна бизнес-операция = один `async with get_async_session()`
+    - НЕ вызывать session.commit() / session.rollback() вручную
+    - Commit выполняется автоматически при успешном выходе из контекста
+    - Rollback выполняется автоматически при исключении
+    - Репозитории НЕ должны коммитить/роллбэчить
+    - Telegram слой НЕ должен управлять транзакциями (только через сервисы)
+    """
     from src.config import get_logger
     from src.config.error_logging import log_db_error
     

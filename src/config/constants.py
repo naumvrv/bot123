@@ -169,3 +169,54 @@ DECISION_BUCKET_STRONG_THRESHOLD: float = 0.35
 DECISION_BUCKET_NORMAL_THRESHOLD: float = 0.20
 DECISION_BUCKET_WEAK_THRESHOLD: float = 0.10
 
+# =============================================================================
+# Scanning Configuration (ERROR-21: no magic numbers)
+# =============================================================================
+
+# Timeouts (in seconds)
+SCAN_FETCH_TIMEOUT_S: float = 30.0  # Timeout for fetching OHLCV data
+SCAN_FEATURES_TIMEOUT_S: float = 10.0  # Timeout for feature building
+SCAN_GENERATE_TIMEOUT_S: float = 5.0  # Timeout for ML signal generation
+SCAN_VALIDATE_TIMEOUT_S: float = 2.0  # Timeout for validation
+SCAN_PER_SYMBOL_TIMEOUT_S: float = 60.0  # Overall timeout per symbol
+
+# Concurrency limits
+SCAN_MAX_CONCURRENT_REQUESTS: int = 5  # Max parallel requests to exchange
+
+# Retry configuration
+SCAN_RETRY_ATTEMPTS: int = 3  # Number of retry attempts
+SCAN_RETRY_BASE_DELAY_S: float = 1.0  # Base delay for exponential backoff
+SCAN_RETRY_MAX_DELAY_S: float = 10.0  # Maximum delay between retries
+
+# Degradation thresholds
+SCAN_DEGRADED_ERROR_RATE: float = 0.3  # Error rate threshold for degraded status
+
+# Rate limiting
+SCAN_RATE_LIMIT_DELAY_S: float = 0.1  # Delay between symbol scans
+
+# =============================================================================
+# ML Worker Configuration (ERROR-58/59/65: process isolation + timeouts)
+# =============================================================================
+
+# Timeouts (in seconds)
+ML_WORKER_STARTUP_TIMEOUT_S: float = 30.0  # Timeout for worker process startup
+ML_INFERENCE_TIMEOUT_S: float = 10.0  # Timeout for single inference request
+ML_WORKER_PING_TIMEOUT_S: float = 5.0  # Timeout for ping/health check
+ML_WORKER_SHUTDOWN_TIMEOUT_S: float = 10.0  # Timeout for graceful shutdown
+
+# Restart and degradation policy
+ML_WORKER_MAX_RESTARTS_PER_MIN: int = 3  # Max restarts before DEGRADED
+ML_WORKER_DEGRADED_AFTER_N_ERRORS: int = 5  # Consecutive errors before DEGRADED
+ML_WORKER_RESTART_COOLDOWN_S: float = 5.0  # Cooldown between restarts
+
+# Resource limits
+ML_WORKER_MAX_CONCURRENT_REQUESTS: int = 10  # Max parallel inference requests
+
+# Model validation (ERROR-62)
+MODEL_FEATURES_COUNT: int = 20  # Expected number of features from FeatureBuilder
+
+# Monitoring thresholds (ERROR-63)
+ML_CONFIDENCE_DRIFT_WINDOW_HOURS: int = 24  # Window for drift detection
+ML_CONFIDENCE_DRIFT_THRESHOLD: float = 0.15  # Max acceptable confidence deviation
+ML_ERROR_RATE_ALERT_THRESHOLD: float = 0.1  # 10% error rate triggers alert
+

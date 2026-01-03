@@ -1,15 +1,13 @@
 """
 Планировщик задач 24/7.
 
-Включает:
-- Периодическое сканирование рынков
-- Автоматический retrain модели
-- Валидация performance
+Содержит только инфраструктуру планирования.
+Бизнес-логика задач вынесена в src/app/tasks/.
 """
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Coroutine
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -17,9 +15,45 @@ from src.config import TimeframeConfig, get_logger, get_settings
 
 logger = get_logger(__name__)
 
+# Type aliases для улучшения читаемости
+TaskCoro = Callable[[], Awaitable[None]]
+
+
+# Re-export tasks for backward compatibility
+from src.app.tasks import (
+    check_signal_outcomes_task,
+    calibrate_thresholds_task,
+    watchlist_scan_task,
+)
+from src.app.tasks.model_retrain import create_retrain_task
+
+# Note: New AsyncScheduler is in src/app/scheduler/scheduler.py
+# Old AsyncScheduler below is kept for backward compatibility with ScanScheduler and AutoRetrainScheduler
+
+__all__ = [
+    "AsyncScheduler",
+    "ScanScheduler",
+    "AutoRetrainScheduler",
+    "TaskCoro",
+    # Legacy re-exports
+    "check_signal_outcomes_task",
+    "calibrate_thresholds_task",
+    "watchlist_scan_task",
+    "create_retrain_task",
+]
+
 
 class AsyncScheduler:
-    """Асинхронный планировщик задач."""
+    """
+    Асинхронный планировщик задач.
+    
+    Управляет периодическим выполнением фоновых задач:
+    - Outcome tracking для калибровки
+    - Threshold calibration
+    - Watchlist сканирование
+    
+    Все задачи выполняются в одном event loop без блокировки основного потока.
+    """
 
     def __init__(self) -> None:
         self._tasks: dict[str, asyncio.Task] = {}
@@ -48,7 +82,7 @@ class AsyncScheduler:
     def schedule_interval(
         self,
         name: str,
-        coro_func: Callable[[], Coroutine[Any, Any, None]],
+        coro_func: TaskCoro,
         interval_seconds: int,
         run_immediately: bool = True,
     ) -> None:
@@ -97,7 +131,7 @@ class ScanScheduler:
 
     def __init__(
         self,
-        scan_callback: Callable[[str], Coroutine[Any, Any, None]],
+        scan_callback: Callable[[str], Awaitable[None]],
         frequency_profile: str = "moderate",
     ) -> None:
         """
@@ -147,9 +181,9 @@ class AutoRetrainScheduler:
 
     def __init__(
         self,
-        retrain_callback: Callable[[], Coroutine[Any, Any, None]] | None = None,
-        validation_callback: Callable[[], Coroutine[Any, Any, None]] | None = None,
-        admin_notify_callback: Callable[[str], Coroutine[Any, Any, None]] | None = None,
+        retrain_callback: TaskCoro | None = None,
+        validation_callback: TaskCoro | None = None,
+        admin_notify_callback: Callable[[str], Awaitable[None]] | None = None,
     ) -> None:
         self.retrain_callback = retrain_callback
         self.validation_callback = validation_callback
@@ -268,122 +302,3 @@ class AutoRetrainScheduler:
             "retrain_count": self._retrain_count,
             "scheduler_running": self._scheduler._running,
         }
-
-
-async def check_signal_outcomes_task(max_signals: int = 50) -> None:
-    """
-    Задача для проверки исходов сигналов (outcome tracking).
-    
-    Проверяет сигналы без outcome спустя horizon времени и обновляет их.
-    Используется для калибровки модели и адаптации порогов.
-    """
-    from src.signals.outcome_tracker import OutcomeTracker
-
-    try:
-        tracker = OutcomeTracker()
-        stats = await tracker.check_pending_signals(max_signals=max_signals)
-
-        if stats["checked"] > 0:
-            logger.info(
-                f"Outcome tracking: checked={stats['checked']}, "
-                f"tp={stats['tp']}, sl={stats['sl']}, expired={stats['expired']}, "
-                f"errors={stats['errors']}"
-            )
-    except Exception as e:
-        logger.error(f"Outcome tracking task failed: {e}", exc_info=True)
-
-
-async def calibrate_thresholds_task(
-    lookback_days: int = 7,
-    min_samples: int = 10,
-) -> None:
-    """
-    Задача для автоматической калибровки порогов на основе реальных результатов.
-    
-    Логика:
-    - Если win rate высокий (>60%) → снижает порог (больше сигналов)
-    - Если win rate низкий (<50%) → повышает порог (строже фильтр)
-    - Адаптируется под каждый контекст (symbol_group, regime, timeframe)
-    """
-    from src.signals.calibration_service import get_calibration_service
-
-    try:
-        service = get_calibration_service()
-        stats = await service.calibrate_thresholds(
-            lookback_days=lookback_days,
-            min_samples_per_context=min_samples,
-        )
-
-        if stats["updated"] > 0:
-            logger.info(
-                f"Threshold calibration: updated={stats['updated']}, "
-                f"insufficient_data={stats['insufficient_data']}, "
-                f"contexts={stats['contexts_analyzed']}"
-            )
-
-            # Логируем топ-5 изменений
-            for adj in stats["adjustments"][:5]:
-                logger.info(
-                    f"  {adj['context']}: {adj['old_threshold']:.3f} → {adj['new_threshold']:.3f} "
-                    f"(WR={adj['win_rate']:.1%}, n={adj['sample_size']})"
-                )
-        else:
-            logger.debug("Threshold calibration: no updates (insufficient data)")
-
-    except Exception as e:
-        logger.error(f"Threshold calibration task failed: {e}", exc_info=True)
-
-
-async def create_retrain_task(
-    symbols: list[str] | None = None,
-    days: int = 365,
-    model_type: str = "lightgbm",
-) -> None:
-    """
-    Задача для автоматического retrain.
-    
-    Может быть передана как callback в AutoRetrainScheduler.
-    """
-    from src.app.train import fetch_training_data, prepare_features_and_labels
-    from src.config import Exchange, MarketType
-    from src.strategy.ml_engine import DataBalancer, train_model
-
-    settings = get_settings()
-
-    symbols = symbols or [
-        "BTC/USDT", "ETH/USDT", "BNB/USDT", "SOL/USDT", "XRP/USDT",
-        "ADA/USDT", "DOGE/USDT", "MATIC/USDT", "DOT/USDT", "UNI/USDT",
-    ]
-
-    try:
-        logger.info(f"Fetching training data for {len(symbols)} symbols...")
-
-        df = await fetch_training_data(
-            exchange=Exchange.BINANCE,
-            market_type=MarketType.SPOT,
-            symbols=symbols,
-            timeframe="1h",
-            days=days,
-        )
-
-        logger.info(f"Preparing features from {len(df)} candles...")
-        X, y = prepare_features_and_labels(df, "1h")
-
-        logger.info("Balancing classes...")
-        balancer = DataBalancer(strategy="adaptive")
-        X_balanced, y_balanced = balancer.balance(X.values, y.values)
-
-        logger.info("Training model...")
-        model, result = train_model(
-            X=X_balanced,
-            y=y_balanced,
-            model_type=model_type,
-            save_path=settings.model_path,
-        )
-
-        logger.info(f"Retrain completed: accuracy={result.metrics.accuracy:.3f}")
-
-    except Exception as e:
-        logger.error(f"Retrain task failed: {e}")
-        raise
-

@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from typing import Any
+from collections.abc import Mapping
 
 from loguru import logger
 
@@ -14,7 +14,7 @@ _error_counts: defaultdict[str, int] = defaultdict(int)
 
 def log_error_with_context(
     error: Exception,
-    context: dict[str, Any] | None = None,
+    context: Mapping[str, object] | None = None,
     exc_info: bool = True,
 ) -> None:
     """
@@ -30,7 +30,8 @@ def log_error_with_context(
     
     context_str = ""
     if context:
-        context_parts = [f"{k}={v}" for k, v in context.items()]
+        # Безопасная сериализация: преобразуем в str каждое значение
+        context_parts = [f"{k}={str(v)}" for k, v in context.items()]
         context_str = f" | Context: {', '.join(context_parts)}"
     
     logger.error(
@@ -42,7 +43,7 @@ def log_error_with_context(
 def log_db_error(
     error: Exception,
     operation: str,
-    context: dict[str, Any] | None = None,
+    context: Mapping[str, object] | None = None,
 ) -> None:
     """
     Логировать ошибку БД с контекстом операции.
@@ -52,7 +53,7 @@ def log_db_error(
         operation: название операции (например, "get_signals_for_outcome_check")
         context: дополнительный контекст
     """
-    db_context = {"operation": operation}
+    db_context: dict[str, object] = {"operation": operation}
     if context:
         db_context.update(context)
     
@@ -64,7 +65,7 @@ def log_signal_error(
     signal_id: int | None = None,
     symbol: str | None = None,
     timeframe: str | None = None,
-    additional_context: dict[str, Any] | None = None,
+    additional_context: Mapping[str, object] | None = None,
 ) -> None:
     """
     Логировать ошибку связанную с сигналом.
@@ -76,7 +77,7 @@ def log_signal_error(
         timeframe: таймфрейм
         additional_context: дополнительный контекст
     """
-    context: dict[str, Any] = {}
+    context: dict[str, object] = {}
     if signal_id:
         context["signal_id"] = signal_id
     if symbol:
@@ -102,5 +103,6 @@ def get_error_stats() -> dict[str, int]:
 def reset_error_stats() -> None:
     """Сбросить статистику ошибок."""
     _error_counts.clear()
+
 
 

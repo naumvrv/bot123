@@ -49,6 +49,9 @@ build/
 .DS_Store
 Thumbs.db
 
+# Storage (runtime data)
+storage/
+
 # Alembic
 alembic/versions/*.pyc
 
