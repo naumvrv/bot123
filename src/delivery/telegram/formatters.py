@@ -9,12 +9,12 @@ from typing import TYPE_CHECKING
 from src.config import RegimeTrend, RegimeVolatility, SignalDirection
 
 if TYPE_CHECKING:
+    from src.app.services.dto import SettingsDTO
     from src.app.services.manual_scan import ScanSummary
     from src.signals.generator import SignalCandidate
-    from src.storage.models import Signal, UserSettings
 
 
-def format_main_menu(settings: UserSettings, interface_level: str = "beginner") -> str:
+def format_main_menu(settings: "SettingsDTO", interface_level: str = "beginner") -> str:
     """
     Форматировать главное меню.
     
@@ -42,7 +42,7 @@ def format_main_menu(settings: UserSettings, interface_level: str = "beginner") 
     )
 
 
-def format_settings_menu(settings: UserSettings) -> str:
+def format_settings_menu(settings: "SettingsDTO") -> str:
     """Форматировать меню настроек."""
     regime_status = "✓" if settings.regime_filter_enabled else "✗"
     auto_status = "✓" if settings.auto_subscribe else "✗"
@@ -102,6 +102,76 @@ def format_user_stats(
     return "\n".join(lines)
 
 
+def format_welcome() -> str:
+    """
+    Форматировать Welcome сообщение (экран 1).
+    
+    По ТЗ из 04_ux_уровни_подписки_telegram_ux.md
+    """
+    return (
+        "👋 *Добро пожаловать в NAUM*\n\n"
+        "Это не торговый бот.\n"
+        "Это система принятия решений.\n\n"
+        "NAUM анализирует рынок, поведение крупных игроков\n"
+        "и уровень риска — и показывает,\n"
+        "КОГДА НЕ СТОИТ ТОРГОВАТЬ.\n\n"
+        "📌 Подходит для:\n"
+        "— спота\n"
+        "— фьючерсов\n"
+        "— ручной торговли\n\n"
+        "Выберите уровень, с которого хотите начать."
+    )
+
+
+def format_onboarding_what_does_naum() -> str:
+    """
+    Форматировать экран "Что делает NAUM" (экран 3).
+    """
+    return (
+        "📚 *Что делает NAUM*\n\n"
+        "NAUM анализирует:\n\n"
+        "📊 *Состояние рынка*\n"
+        "— тренд или флэт\n"
+        "— волатильность\n"
+        "— риск\n\n"
+        "🐳 *Активность крупных игроков*\n"
+        "— приток средств на биржи\n"
+        "— вывод средств\n"
+        "— давление на цену\n\n"
+        "⚠️ *Риски*\n"
+        "— фьючерсы\n"
+        "— перегретый рынок\n"
+        "— опасные зоны"
+    )
+
+
+def format_onboarding_what_naum_doesnt_do() -> str:
+    """
+    Форматировать экран "Чего NAUM НЕ делает" (экран 4).
+    """
+    return (
+        "📚 *Важно понимать*\n\n"
+        "❌ NAUM не гарантирует прибыль\n"
+        "❌ NAUM не даёт \"точки входа с плечом\"\n"
+        "❌ NAUM не копирует сделки китов\n\n"
+        "NAUM — фильтр и защита."
+    )
+
+
+def format_onboarding_main_idea() -> str:
+    """
+    Форматировать экран "Главная идея" (экран 5).
+    """
+    return (
+        "💡 *Главная идея*\n\n"
+        "Большинство теряет деньги не потому,\n"
+        "что рынок плохой.\n\n"
+        "А потому, что торгует тогда,\n"
+        "когда торговать НЕ НУЖНО.\n\n"
+        "NAUM создан, чтобы этого избежать."
+    )
+
+
 def format_help() -> str:
     """Форматировать справку."""
     return (
@@ -113,11 +183,47 @@ def format_help() -> str:
         "• `/mode` — выбор уровня интерфейса\n"
         "• `/scan` — ручное сканирование рынка\n"
         "• `/my_stats` — ваша статистика\n"
+        "• `/faq` — часто задаваемые вопросы\n"
         "• `/help` — эта справка\n\n"
         "Уровни интерфейса:\n"
         "• 🟢 Новичок — простой интерфейс\n"
         "• ⚖️ Продвинутый — детальная информация\n"
         "• 🔧 Профессионал — полная информация"
+    )
+
+
+def format_faq() -> str:
+    """
+    Форматировать FAQ (часто задаваемые вопросы).
+    
+    По ТЗ из 08_маркетинг.md
+    """
+    return (
+        "❓ *Часто задаваемые вопросы*\n\n"
+        "*Что такое NAUM?*\n"
+        "NAUM — это система принятия решений, которая помогает вам НЕ ТЕРЯТЬ деньги.\n"
+        "NAUM анализирует рынок, поведение крупных игроков и уровень риска,\n"
+        "и показывает, КОГДА НЕ СТОИТ ТОРГОВАТЬ.\n\n"
+        "*NAUM торгует за меня?*\n"
+        "Нет. NAUM не торгует автоматически. Это не торговый бот.\n"
+        "NAUM — фильтр и защита для вашей ручной торговли.\n\n"
+        "*NAUM гарантирует прибыль?*\n"
+        "Нет. NAUM не гарантирует прибыль и не даёт \"точки входа с плечом\".\n"
+        "NAUM помогает избежать торговли в опасные моменты.\n\n"
+        "*Для каких рынков подходит NAUM?*\n"
+        "• Спот (spot trading)\n"
+        "• Фьючерсы (futures)\n"
+        "• Ручная торговля\n\n"
+        "*Как работает NAUM?*\n"
+        "NAUM анализирует:\n"
+        "• Состояние рынка (тренд, волатильность, риск)\n"
+        "• Активность крупных игроков (китов)\n"
+        "• Уровень риска (фьючерсы, перегретый рынок)\n\n"
+        "И показывает, когда торговать НЕ РЕКОМЕНДУЕТСЯ.\n\n"
+        "*Уровни подписки*\n"
+        "• 🆓 FREE — только спот, базовые функции\n"
+        "• ⭐ PREMIUM — спот + фьючерсы, Whale Context\n"
+        "• 🔥 PRO — все рынки, полный Risk Engine, Meta Control"
     )
 
 

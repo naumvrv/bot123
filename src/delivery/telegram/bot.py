@@ -3,6 +3,8 @@
 """
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from telegram import Update
 from telegram.error import BadRequest
 from telegram.ext import (
@@ -15,19 +17,37 @@ from telegram.ext import (
 )
 
 from src.config import get_logger, get_settings
+from src.common.logging import bind_request_id
+from src.delivery.telegram.middleware_wrapper import (
+    apply_middleware,
+    make_middleware_applier,
+    set_middleware_applier,
+)
+
+if TYPE_CHECKING:
+    from src.delivery.telegram.deps import TelegramDeps
 from src.delivery.telegram.handlers import (
+    callback_accept_terms,
     callback_confidence_select,
+    callback_decline_terms,
     callback_exchange_select,
     callback_filter_confidence,
     callback_filter_min_rr,
     callback_frequency_select,
     callback_help,
     callback_last_signals,
+    callback_level_advanced,
+    callback_level_beginner,
+    callback_level_pro,
     callback_market_select,
     callback_menu,
     callback_min_rr_select,
     callback_mode_level_select,
     callback_mode_select,
+    callback_onboarding_finish,
+    callback_onboarding_next,
+    callback_onboarding_skip,
+    callback_onboarding_start,
     callback_page,
     callback_quick_lower_conf,
     callback_quick_lower_rr,
@@ -58,19 +78,31 @@ from src.delivery.telegram.handlers import (
     callback_tf_save,
     callback_tf_toggle,
     callback_topn_select,
+    callback_analysis_mode_select,
+    callback_watchlist_add,
+    callback_watchlist_back,
+    callback_watchlist_list,
+    callback_watchlist_remove,
+    callback_watchlist_timeframes,
+    callback_watchlist_toggle,
+    cmd_analysis_mode,
     cmd_help,
     cmd_menu,
     cmd_mode,
     cmd_my_stats,
     cmd_scan,
+    cmd_scan_pair,
     cmd_settings,
     cmd_start,
+    cmd_watchlist,
     handle_symbol_input,
+    handle_watchlist_symbol_input,
 )
 from src.delivery.telegram.handlers_admin import (
     cmd_calibrate_now,
     cmd_calibration_report,
 )
+from src.delivery.telegram.handlers_marketing import cmd_faq
 from src.delivery.telegram.keyboards import CallbackData
 
 logger = get_logger(__name__)
@@ -78,31 +110,51 @@ logger = get_logger(__name__)
 
 async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Глобальный обработчик ошибок Telegram бота."""
-    if isinstance(context.error, BadRequest):
-        error_msg = str(context.error)
-        # Игнорируем ошибки устаревших callback queries
-        if "query is too old" in error_msg.lower() or "query id is invalid" in error_msg.lower():
-            logger.warning(f"Ignored old callback query: {error_msg}")
-            return
+    # Bind request_id для ошибок
+    request_id = "error"
+    if isinstance(update, Update) and update.update_id:
+        request_id = f"tg:{update.update_id}"
     
-    # Логируем остальные ошибки
-    logger.error(f"Telegram bot error: {context.error}", exc_info=context.error)
+    with bind_request_id(request_id):
+        if isinstance(context.error, BadRequest):
+            error_msg = str(context.error)
+            # Игнорируем ошибки устаревших callback queries
+            if "query is too old" in error_msg.lower() or "query id is invalid" in error_msg.lower():
+                logger.warning(f"Ignored old callback query: {error_msg}")
+                return
+        
+        # Логируем остальные ошибки через logger.exception для полного traceback
+        logger.exception(f"Telegram bot error: {context.error}")
 
 
-def create_bot() -> Application:
-    """Создать и настроить Telegram бота."""
+def create_bot(deps: "TelegramDeps | None" = None) -> Application:
+    """
+    Создать и настроить Telegram бота.
+    
+    Args:
+        deps: контейнер зависимостей Telegram (если None, middleware не применяются)
+    """
     settings = get_settings()
+
+    # Устанавливаем middleware applier, если deps переданы
+    if deps is not None:
+        applier = make_middleware_applier(deps)
+        set_middleware_applier(applier)
 
     app = Application.builder().token(settings.telegram_token).build()
 
-    # Команды
-    app.add_handler(CommandHandler("start", cmd_start))
-    app.add_handler(CommandHandler("menu", cmd_menu))
-    app.add_handler(CommandHandler("settings", cmd_settings))
-    app.add_handler(CommandHandler("mode", cmd_mode))
-    app.add_handler(CommandHandler("my_stats", cmd_my_stats))
-    app.add_handler(CommandHandler("scan", cmd_scan))
-    app.add_handler(CommandHandler("help", cmd_help))
+    # Команды (с применением middleware)
+    app.add_handler(CommandHandler("start", apply_middleware(cmd_start)))
+    app.add_handler(CommandHandler("menu", apply_middleware(cmd_menu)))
+    app.add_handler(CommandHandler("settings", apply_middleware(cmd_settings)))
+    app.add_handler(CommandHandler("mode", apply_middleware(cmd_mode)))
+    app.add_handler(CommandHandler("my_stats", apply_middleware(cmd_my_stats)))
+    app.add_handler(CommandHandler("scan", apply_middleware(cmd_scan)))
+    app.add_handler(CommandHandler("scan_pair", apply_middleware(cmd_scan_pair)))
+    app.add_handler(CommandHandler("watchlist", apply_middleware(cmd_watchlist)))
+    app.add_handler(CommandHandler("analysis_mode", apply_middleware(cmd_analysis_mode)))
+    app.add_handler(CommandHandler("help", apply_middleware(cmd_help)))
+    app.add_handler(CommandHandler("faq", apply_middleware(cmd_faq)))
 
     # Админ-команды (калибровка и статистика)
     app.add_handler(CommandHandler("calibration", cmd_calibration_report))
@@ -273,8 +325,67 @@ def create_bot() -> Application:
         CallbackQueryHandler(callback_signal_ignore, pattern=f"^{CallbackData.SIGNAL_IGNORE}")
     )
 
-    # Message handler для ввода символа
+    # Callback handlers - analysis mode
+    app.add_handler(
+        CallbackQueryHandler(callback_analysis_mode_select, pattern=f"^{CallbackData.ANALYSIS_MODE_PREFIX}")
+    )
+    
+    # Callback handlers - watchlist
+    app.add_handler(
+        CallbackQueryHandler(callback_watchlist_add, pattern=f"^{CallbackData.WATCHLIST_ADD}$")
+    )
+    app.add_handler(
+        CallbackQueryHandler(callback_watchlist_remove, pattern=f"^{CallbackData.WATCHLIST_REMOVE}")
+    )
+    app.add_handler(
+        CallbackQueryHandler(callback_watchlist_list, pattern=f"^{CallbackData.WATCHLIST_LIST}$")
+    )
+    app.add_handler(
+        CallbackQueryHandler(callback_watchlist_toggle, pattern=f"^{CallbackData.WATCHLIST_TOGGLE}$")
+    )
+    app.add_handler(
+        CallbackQueryHandler(callback_watchlist_timeframes, pattern=f"^{CallbackData.WATCHLIST_TIMEFRAMES}$")
+    )
+    app.add_handler(
+        CallbackQueryHandler(callback_watchlist_back, pattern=f"^{CallbackData.WATCHLIST_BACK}$")
+    )
+
+    # Callback handlers - Level Up: Acceptance Flow
+    app.add_handler(
+        CallbackQueryHandler(callback_accept_terms, pattern=f"^{CallbackData.ACCEPT_TERMS}$")
+    )
+    app.add_handler(
+        CallbackQueryHandler(callback_decline_terms, pattern=f"^{CallbackData.DECLINE_TERMS}$")
+    )
+
+    # Callback handlers - Level Up: Level Selection
+    app.add_handler(
+        CallbackQueryHandler(callback_level_beginner, pattern=f"^{CallbackData.LEVEL_BEGINNER}$")
+    )
+    app.add_handler(
+        CallbackQueryHandler(callback_level_advanced, pattern=f"^{CallbackData.LEVEL_ADVANCED}$")
+    )
+    app.add_handler(
+        CallbackQueryHandler(callback_level_pro, pattern=f"^{CallbackData.LEVEL_PRO}$")
+    )
+
+    # Callback handlers - Level Up: Onboarding
+    app.add_handler(
+        CallbackQueryHandler(callback_onboarding_start, pattern=f"^{CallbackData.ONBOARDING_START}$")
+    )
+    app.add_handler(
+        CallbackQueryHandler(callback_onboarding_next, pattern=f"^{CallbackData.ONBOARDING_NEXT}$")
+    )
+    app.add_handler(
+        CallbackQueryHandler(callback_onboarding_finish, pattern=f"^{CallbackData.ONBOARDING_FINISH}$")
+    )
+    app.add_handler(
+        CallbackQueryHandler(callback_onboarding_skip, pattern=f"^{CallbackData.ONBOARDING_SKIP}$")
+    )
+
+    # Message handlers для ввода символов
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_symbol_input))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_watchlist_symbol_input))
 
     # Error handler
     app.add_error_handler(error_handler)

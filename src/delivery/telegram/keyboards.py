@@ -14,6 +14,7 @@ class CallbackData:
     # Главное меню
     MENU = "menu"
     SCAN_NOW = "scan_now"
+    DASHBOARD = "dashboard"  # Level Up: Dashboard
     SUBSCRIPTIONS = "subscriptions"
     SETTINGS = "settings"
     LAST_SIGNALS = "last_signals"
@@ -72,6 +73,21 @@ class CallbackData:
 
     # Regime filter
     REGIME_TOGGLE = "regime:toggle"
+    
+    # Legal: Acceptance Flow
+    ACCEPT_TERMS = "legal:accept"
+    DECLINE_TERMS = "legal:decline"
+    
+    # Onboarding
+    ONBOARDING_START = "onboarding:start"
+    ONBOARDING_SKIP = "onboarding:skip"
+    ONBOARDING_NEXT = "onboarding:next"
+    ONBOARDING_FINISH = "onboarding:finish"
+    
+    # Level selection (для welcome)
+    LEVEL_BEGINNER = "level:beginner"
+    LEVEL_ADVANCED = "level:advanced"
+    LEVEL_PRO = "level:pro"
 
     # Подписки
     SUB_AUTO_TOGGLE = "sub:auto"
@@ -97,6 +113,23 @@ class CallbackData:
     SIGNAL_FOLLOW = "sig:follow:"
     SIGNAL_IGNORE = "sig:ignore:"
 
+    # Watchlist
+    WATCHLIST_ADD = "watchlist:add"
+    WATCHLIST_REMOVE = "watchlist:remove:"
+    WATCHLIST_LIST = "watchlist:list"
+    WATCHLIST_TOGGLE = "watchlist:toggle"
+    WATCHLIST_TIMEFRAMES = "watchlist:timeframes"
+    WATCHLIST_BACK = "watchlist:back"
+
+    # Analysis mode
+    ANALYSIS_MODE_PREFIX = "analysis_mode:"
+    ANALYSIS_MODE_MARKET = "analysis_mode:market_scan"
+    ANALYSIS_MODE_WATCHLIST = "analysis_mode:watchlist"
+    ANALYSIS_MODE_BOTH = "analysis_mode:both"
+
+    # Scan pair
+    SCAN_PAIR = "scan_pair:"
+
     # Скан
     SCAN_MORE = "scan:more"
     SCAN_BY_TF = "scan:by_tf"
@@ -116,15 +149,60 @@ def get_main_menu_keyboard() -> InlineKeyboardMarkup:
     """Главное меню."""
     keyboard = [
         [InlineKeyboardButton("🔍 Сканировать сейчас", callback_data=CallbackData.SCAN_NOW)],
+        [InlineKeyboardButton("📊 Состояние рынка", callback_data=CallbackData.DASHBOARD)],
         [
             InlineKeyboardButton("📋 Подписки", callback_data=CallbackData.SUBSCRIPTIONS),
             InlineKeyboardButton("⚙️ Настройки", callback_data=CallbackData.SETTINGS),
         ],
         [
-            InlineKeyboardButton("📊 Последние сигналы", callback_data=CallbackData.LAST_SIGNALS),
-            InlineKeyboardButton("📈 Статистика", callback_data=CallbackData.STATS),
+            InlineKeyboardButton("📈 Последние сигналы", callback_data=CallbackData.LAST_SIGNALS),
+            InlineKeyboardButton("📉 Статистика", callback_data=CallbackData.STATS),
         ],
         [InlineKeyboardButton("❓ Помощь", callback_data=CallbackData.HELP)],
+    ]
+    return InlineKeyboardMarkup(keyboard)
+
+
+def get_acceptance_keyboard() -> InlineKeyboardMarkup:
+    """Клавиатура для acceptance flow (согласие с условиями)."""
+    keyboard = [
+        [InlineKeyboardButton("✅ Принимаю условия", callback_data=CallbackData.ACCEPT_TERMS)],
+        [InlineKeyboardButton("❌ Не принимаю", callback_data=CallbackData.DECLINE_TERMS)],
+    ]
+    return InlineKeyboardMarkup(keyboard)
+
+
+def get_level_selection_keyboard() -> InlineKeyboardMarkup:
+    """Клавиатура для выбора уровня при первом запуске."""
+    keyboard = [
+        [InlineKeyboardButton("🟢 Я новичок", callback_data=CallbackData.LEVEL_BEGINNER)],
+        [InlineKeyboardButton("🔵 Я торгую сам", callback_data=CallbackData.LEVEL_ADVANCED)],
+        [InlineKeyboardButton("🔴 Я профессионал", callback_data=CallbackData.LEVEL_PRO)],
+    ]
+    return InlineKeyboardMarkup(keyboard)
+
+
+def get_onboarding_start_keyboard() -> InlineKeyboardMarkup:
+    """Клавиатура для начала onboarding."""
+    keyboard = [
+        [InlineKeyboardButton("▶️ Начать обучение", callback_data=CallbackData.ONBOARDING_START)],
+        [InlineKeyboardButton("⏭ Пропустить (не рекомендуется)", callback_data=CallbackData.ONBOARDING_SKIP)],
+    ]
+    return InlineKeyboardMarkup(keyboard)
+
+
+def get_onboarding_next_keyboard() -> InlineKeyboardMarkup:
+    """Клавиатура для следующего шага onboarding."""
+    keyboard = [
+        [InlineKeyboardButton("Далее →", callback_data=CallbackData.ONBOARDING_NEXT)],
+    ]
+    return InlineKeyboardMarkup(keyboard)
+
+
+def get_onboarding_finish_keyboard() -> InlineKeyboardMarkup:
+    """Клавиатура для завершения onboarding."""
+    keyboard = [
+        [InlineKeyboardButton("Перейти в систему →", callback_data=CallbackData.ONBOARDING_FINISH)],
     ]
     return InlineKeyboardMarkup(keyboard)
 
@@ -553,5 +631,105 @@ def get_mode_selection_keyboard() -> InlineKeyboardMarkup:
         ],
         [InlineKeyboardButton("◀️ Назад", callback_data=CallbackData.SETTINGS)],
     ]
+    return InlineKeyboardMarkup(keyboard)
+
+
+def get_analysis_mode_keyboard() -> InlineKeyboardMarkup:
+    """Клавиатура для выбора режима анализа."""
+    keyboard = [
+        [
+            InlineKeyboardButton(
+                "📊 Весь рынок",
+                callback_data=CallbackData.ANALYSIS_MODE_MARKET,
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                "⭐ Выбранные пары",
+                callback_data=CallbackData.ANALYSIS_MODE_WATCHLIST,
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                "🔄 Оба режима",
+                callback_data=CallbackData.ANALYSIS_MODE_BOTH,
+            )
+        ],
+        [InlineKeyboardButton("◀️ Назад", callback_data=CallbackData.SETTINGS)],
+    ]
+    return InlineKeyboardMarkup(keyboard)
+
+
+def get_watchlist_management_keyboard(is_active: bool = True) -> InlineKeyboardMarkup:
+    """Клавиатура для управления watchlist."""
+    active_text = "🔄 Выключить отслеживание" if is_active else "🔄 Включить отслеживание"
+    keyboard = [
+        [InlineKeyboardButton("➕ Добавить пару", callback_data=CallbackData.WATCHLIST_ADD)],
+        [InlineKeyboardButton("➖ Удалить пару", callback_data=CallbackData.WATCHLIST_REMOVE)],
+        [InlineKeyboardButton("📄 Показать список", callback_data=CallbackData.WATCHLIST_LIST)],
+        [InlineKeyboardButton(active_text, callback_data=CallbackData.WATCHLIST_TOGGLE)],
+        [InlineKeyboardButton("⚙️ Настроить таймфреймы", callback_data=CallbackData.WATCHLIST_TIMEFRAMES)],
+        [InlineKeyboardButton("◀️ Назад", callback_data=CallbackData.WATCHLIST_BACK)],
+    ]
+    return InlineKeyboardMarkup(keyboard)
+
+
+def get_watchlist_symbols_keyboard(symbols: list[str], page: int = 0, per_page: int = 5) -> InlineKeyboardMarkup:
+    """Список символов в watchlist с пагинацией."""
+    keyboard = []
+
+    # Пагинация
+    start = page * per_page
+    end = start + per_page
+    page_symbols = symbols[start:end]
+
+    for symbol in page_symbols:
+        keyboard.append([
+            InlineKeyboardButton(
+                f"❌ {symbol}",
+                callback_data=f"{CallbackData.WATCHLIST_REMOVE}{symbol}",
+            )
+        ])
+
+    # Навигация
+    nav_buttons = []
+    if page > 0:
+        nav_buttons.append(
+            InlineKeyboardButton("◀️", callback_data=f"{CallbackData.PAGE_PREFIX}{page - 1}")
+        )
+    if end < len(symbols):
+        nav_buttons.append(
+            InlineKeyboardButton("▶️", callback_data=f"{CallbackData.PAGE_PREFIX}{page + 1}")
+        )
+    if nav_buttons:
+        keyboard.append(nav_buttons)
+
+    keyboard.append([InlineKeyboardButton("➕ Добавить", callback_data=CallbackData.WATCHLIST_ADD)])
+    keyboard.append([InlineKeyboardButton("◀️ Назад", callback_data=CallbackData.WATCHLIST_BACK)])
+
+    return InlineKeyboardMarkup(keyboard)
+
+
+def get_scan_pair_keyboard(symbol: str, signal_id: int | None = None) -> InlineKeyboardMarkup:
+    """Клавиатура после сканирования пары."""
+    keyboard = []
+    
+    if signal_id:
+        keyboard.append([
+            InlineKeyboardButton(
+                "✅ Я вошёл",
+                callback_data=f"{CallbackData.SIGNAL_FOLLOW}{signal_id}",
+            ),
+            InlineKeyboardButton(
+                "❌ Пропустить",
+                callback_data=f"{CallbackData.SIGNAL_IGNORE}{signal_id}",
+            ),
+        ])
+    
+    keyboard.append([
+        InlineKeyboardButton("🔄 Сканировать снова", callback_data=f"{CallbackData.SCAN_PAIR}{symbol}"),
+    ])
+    keyboard.append([InlineKeyboardButton("🏠 В меню", callback_data=CallbackData.MENU)])
+    
     return InlineKeyboardMarkup(keyboard)
 

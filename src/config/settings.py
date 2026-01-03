@@ -1,109 +1,20 @@
 """
 Конфигурация приложения.
+
 Все параметры загружаются из переменных окружения или .env файла.
 """
 from __future__ import annotations
 
-from enum import Enum
-from functools import lru_cache
-from typing import Literal
-
-from pydantic import Field
-from pydantic_settings import BaseSettings, SettingsConfigDict
-
-
-class Exchange(str, Enum):
-    BINANCE = "binance"
-    BYBIT = "bybit"
-    OKX = "okx"
-
-
-class MarketType(str, Enum):
-    SPOT = "spot"
-    USDT_M = "usdt_m"
-    COIN_M = "coin_m"
-    PERPETUAL = "perpetual"
-
-
-class SelectionMode(str, Enum):
-    LIQUIDITY = "liquidity"
-    VOLATILITY = "volatility"
-    AUTO = "auto"
-
-
-class FrequencyProfile(str, Enum):
-    RARE = "rare"
-    MODERATE = "moderate"
-    FREQUENT = "frequent"
-
-
-class Settings(BaseSettings):
-    """Основные настройки приложения."""
-
-    model_config = SettingsConfigDict(
-        env_file=".env",
-        env_file_encoding="utf-8",
-        case_sensitive=False,
-        extra="ignore",
-    )
-
-    # Telegram
-    telegram_token: str = Field(..., description="Telegram Bot API token")
-
-    # Database
-    database_url: str = Field(
-        default="postgresql://postgres:postgres@localhost:5432/crypto_bot",
-        description="PostgreSQL connection URL",
-    )
-    db_pool_size: int = Field(default=10, description="Database connection pool size")
-    db_max_overflow: int = Field(default=20, description="Database max overflow connections")
-    db_pool_timeout: int = Field(default=30, description="Database pool timeout in seconds")
-    db_pool_recycle: int = Field(default=3600, description="Database pool recycle time in seconds")
-    db_retry_max_attempts: int = Field(default=3, description="Max retry attempts for DB operations")
-    db_retry_delay: float = Field(default=1.0, description="Retry delay in seconds")
-
-    # Logging
-    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
-
-    # ML
-    model_path: str = Field(default="models/", description="Path to ML models")
-    default_confidence_threshold: float = Field(default=0.52, ge=0.0, le=1.0)  # Снижен с 0.6 для соответствия реальным вероятностям модели
-    default_min_rr: float = Field(default=2.0, ge=1.0)
-
-    # Signal generation
-    k_sl: float = Field(default=1.5, description="ATR multiplier for Stop Loss")
-    k_tp: float = Field(default=3.0, description="ATR multiplier for Take Profit")
-    tp1_ratio: float = Field(default=0.33, description="TP1 as fraction of full TP")
-    tp2_ratio: float = Field(default=0.66, description="TP2 as fraction of full TP")
-    tp3_ratio: float = Field(default=1.0, description="TP3 as fraction of full TP")
-    entry_zone_atr_width: float = Field(default=0.5, description="Entry zone width in ATR")
-
-    # Regime detection
-    adx_trend_threshold: float = Field(default=25.0, description="ADX threshold for trend")
-    atr_high_vol_percentile: float = Field(default=75.0, description="ATR percentile for high vol")
-    atr_low_vol_percentile: float = Field(default=25.0, description="ATR percentile for low vol")
-
-    # Rate limiting
-    max_notifications_per_minute: int = Field(default=10, description="Max push per user/min")
-
-    # Data collection
-    history_days: int = Field(default=730, description="Days of history to fetch (2 years)")
-
-    # Threshold persistence
-    threshold_config_path: str = Field(
-        default="storage/threshold_config.json",
-        description="Path to save/load adaptive threshold configuration",
-    )
-    calibration_history_path: str = Field(
-        default="storage/calibration_history.json",
-        description="Path to save calibration history",
-    )
-
-    # Backtest cost model
-    backtest_commission_pct: float = Field(default=0.04, description="Commission per side (%)")
-    backtest_slippage_pct: float = Field(default=0.02, description="Slippage estimate (%)")
-    backtest_spread_pct: float = Field(default=0.01, description="Spread estimate (%)")
-    backtest_funding_rate_8h: float = Field(default=0.01, description="Funding rate per 8h (%)")
+# Реэкспорт из base_settings
+from src.config.base_settings import (
+    Exchange,
+    FrequencyProfile,
+    MarketType,
+    SelectionMode,
+    Settings,
+    SubscriptionLevel,
+    get_settings,
+)
 
 
 class TimeframeConfig:
@@ -190,8 +101,17 @@ class VolatilityConfig:
     PRICE_CHANGE_WINDOW: int = 24  # свечей
 
 
-@lru_cache
-def get_settings() -> Settings:
-    """Singleton для настроек."""
-    return Settings()
-
+__all__ = [
+    # Settings
+    "Settings",
+    "get_settings",
+    "Exchange",
+    "MarketType",
+    "SelectionMode",
+    "FrequencyProfile",
+    "SubscriptionLevel",
+    "TimeframeConfig",
+    "IndicatorConfig",
+    "LiquidityConfig",
+    "VolatilityConfig",
+]
